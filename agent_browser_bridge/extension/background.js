@@ -170,6 +170,15 @@ async function connectWebSocket(force = false) {
               at: new Date().toLocaleTimeString(),
             }});
           } catch (e) {}
+          // The pill shows the failure too, on the tab the command targeted:
+          // an error state it holds for a few seconds (banner.js owns the
+          // timing). A paused tab keeps its paused pill - the failure there
+          // is the pause itself, already on screen.
+          const cmdParams = msg.params || {};
+          if (typeof cmdParams.tabId === "number" && !pausedTabs.has(cmdParams.tabId) && result.code !== "user_takeover") {
+            const shortError = String(result.error || "").split("\n")[0].slice(0, 80);
+            bannerSend(cmdParams.tabId, { state: "error", error: shortError || undefined, tabTitle: tabTitleEnabled });
+          }
         }
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ id: msg.id, result: result || {} }));
@@ -314,8 +323,30 @@ function persistPaused() {
 
 let tabTitleEnabled = true;
 chrome.storage.local.get("tabTitleEnabled").then((d) => { tabTitleEnabled = !(d && d.tabTitleEnabled === false); }).catch(() => {});
+
+// The user's own name for their agent (popup setting): when set it wins over
+// the name a client reports for itself, everywhere the name is shown - the
+// pill, the tab title and this popup. Empty means use the client's name.
+let agentNameOverride = "";
+function cleanAgentName(v) {
+  return typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 24) : "";
+}
+chrome.storage.local.get("agentName").then((d) => { agentNameOverride = cleanAgentName(d && d.agentName); }).catch(() => {});
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes.tabTitleEnabled) return;
+  if (area !== "local") return;
+  if (changes.agentName) {
+    agentNameOverride = cleanAgentName(changes.agentName.newValue);
+    // Land the new name on live pills now instead of at the next command.
+    try {
+      chrome.tabs.query({}).then((tabs) => {
+        for (const t of tabs || []) {
+          if (pausedTabs.has(t.id)) bannerSend(t.id, { state: "paused", agent: (workingTabs.get(t.id) || {}).agent, tabTitle: tabTitleEnabled });
+          else if (workingTabs.has(t.id) && workingTabs.get(t.id).shown) pushWorking(t.id);
+        }
+      }).catch(() => {});
+    } catch (e) {}
+  }
+  if (!changes.tabTitleEnabled) return;
   tabTitleEnabled = changes.tabTitleEnabled.newValue !== false;
   // A flip reaches tabs that are already showing at once: off restores
   // their titles now instead of at the next presence push, which a
@@ -339,6 +370,9 @@ async function bannerEnabled() {
 }
 
 function bannerSend(tabId, msg) {
+  if (agentNameOverride && (msg.state === "working" || msg.state === "paused" || msg.state === "takenover" || msg.state === "error")) {
+    msg = { ...msg, agent: agentNameOverride };
+  }
   bannerEnabled().then((on) => {
     if (!on && msg.state !== "paused") return;
     try {
@@ -616,7 +650,7 @@ function handleBannerMessage(msg, sender, sendResponse) {
       chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => {
         const t = tabs && tabs[0] ? tabs[0].id : null;
         const w = t !== null ? workingTabs.get(t) : null;
-        sendResponse({ ok: true, tabId: t, paused: t !== null && pausedTabs.has(t), working: Boolean(w), agent: w ? (w.agent || null) : null, pausedCount: pausedTabs.size, desktopPaused });
+        sendResponse({ ok: true, tabId: t, paused: t !== null && pausedTabs.has(t), working: Boolean(w), agent: agentNameOverride || (w ? (w.agent || null) : null), pausedCount: pausedTabs.size, desktopPaused });
       }).catch(() => sendResponse({ ok: false }));
       return "async";
     }

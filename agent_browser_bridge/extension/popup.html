@@ -4,238 +4,215 @@
   <meta charset="utf-8">
   <title>Agent Browser Bridge</title>
   <style>
+    * { box-sizing: border-box; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       margin: 0;
-      padding: 12px;
-      width: 280px;
-      background: #1e1e1e;
-      color: #e0e0e0;
+      padding: 14px;
+      width: 324px;
+      background: #101216;
+      color: #eceef1;
       font-size: 13px;
     }
-    .header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 10px;
-      border-bottom: 1px solid #333;
-      padding-bottom: 8px;
+    a { color: #7dd3a8; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .header { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
+    .mark {
+      width: 30px; height: 30px; border-radius: 9px; flex: none;
+      background: #1d3a2a; display: flex; align-items: center; justify-content: center;
     }
-    .title {
-      font-weight: 600;
-      color: #fff;
-      font-size: 14px;
-    }
+    .title { font-weight: 650; font-size: 14px; color: #fff; line-height: 1.25; }
+    .subtitle { color: #9aa1ad; font-size: 11.5px; }
     .badge {
-      display: inline-block;
-      padding: 3px 8px;
-      border-radius: 12px;
-      font-size: 11px;
-      font-weight: 600;
+      margin-left: auto; padding: 4px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 600; white-space: nowrap;
     }
-    .badge.connected {
-      background: #1b4d3e;
-      color: #4ade80;
-    }
-    .badge.disconnected {
-      background: #5c1d1d;
-      color: #f87171;
-    }
-    .section {
+    .badge.connected { background: #173324; color: #4ade80; }
+    .badge.disconnected { background: #3a1d20; color: #f87171; }
+
+    .card {
+      background: #181b21; border-radius: 12px; padding: 10px 12px;
       margin-bottom: 10px;
     }
     .label {
-      font-size: 11px;
-      color: #888;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      margin-bottom: 4px;
+      font-size: 10.5px; color: #9aa1ad; text-transform: uppercase;
+      letter-spacing: 0.7px; margin-bottom: 6px;
     }
-    .info-box {
-      background: #252526;
-      border-radius: 6px;
-      padding: 8px;
-      border: 1px solid #333;
-      word-break: break-all;
-      font-family: monospace;
-      font-size: 11px;
+    .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; color: #c8cdd6; word-break: break-all; }
+    .muted { color: #9aa1ad; font-size: 11.5px; }
+
+    .btn-row { display: flex; gap: 8px; margin-top: 8px; }
+    .btn-row button, .btn {
+      flex: 1; background: #23262d; color: #eceef1; border: 0; border-radius: 8px;
+      padding: 6px 10px; font-size: 12px; cursor: pointer; text-align: center;
     }
-    .log-box {
-      background: #181818;
-      border-radius: 6px;
-      padding: 8px;
-      border: 1px solid #2d2d2d;
-      font-family: monospace;
-      font-size: 11px;
-      color: #9cdcfe;
-      max-height: 80px;
-      overflow-y: auto;
-      white-space: pre-wrap;
-    }
+    .btn-row button:hover, .btn:hover { background: #2c3038; }
+
     .warn {
-      background: #5c1d1d;
-      color: #fca5a5;
-      border-radius: 6px;
-      padding: 8px;
-      font-size: 12px;
-      display: none;
+      background: #2a2113; color: #fbbf24; border-radius: 10px;
+      padding: 8px 10px; font-size: 12px; margin-bottom: 10px; display: none;
     }
-    .pairing {
-      display: none;
+    .warn a { color: #fcd34d; }
+
+    .alert {
+      display: none; align-items: flex-start; gap: 8px;
+      background: #2a1416; border: 1px solid #4a2126; border-radius: 10px;
+      padding: 8px 10px; margin-bottom: 10px;
     }
-    .pairing input {
-      width: 100%;
-      box-sizing: border-box;
-      background: #181818;
-      color: #e0e0e0;
-      border: 1px solid #333;
-      border-radius: 4px;
-      padding: 6px;
-      font-family: monospace;
-      font-size: 11px;
-      margin-bottom: 6px;
+    .alert .mono { color: #f3b4b8; white-space: pre-wrap; flex: 1; }
+
+    .pairing { display: none; }
+    .pairing input, .text-input {
+      width: 100%; background: #0b0d10; color: #eceef1; border: 1px solid #2c3038;
+      border-radius: 8px; padding: 7px 9px; font-size: 12px; margin-bottom: 6px;
     }
+    .pairing input { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
     .pairing button {
-      background: #0078d4;
-      color: #fff;
-      border: none;
-      border-radius: 4px;
-      padding: 6px 10px;
-      cursor: pointer;
+      background: #2fbf71; color: #06281a; font-weight: 600; border: 0;
+      border-radius: 8px; padding: 7px 10px; cursor: pointer; width: 100%;
     }
-    .btn-row {
-      display: flex;
-      gap: 6px;
+
+    .switch-row {
+      display: flex; align-items: center; gap: 8px; padding: 7px 0;
+      border-bottom: 1px solid #22252d; font-size: 12.5px;
     }
-    .btn-row button {
-      flex: 1;
-      background: #2d2d2d;
-      color: #e0e0e0;
-      border: 1px solid #444;
-      border-radius: 4px;
-      padding: 6px 10px;
-      cursor: pointer;
+    .switch-row:last-child { border-bottom: 0; }
+    .switch-row .grow { flex: 1; }
+    input.switch {
+      appearance: none; -webkit-appearance: none; width: 34px; height: 20px; flex: none;
+      border-radius: 999px; background: #3a3f4a; position: relative; cursor: pointer;
+      transition: background 0.15s; margin: 0;
     }
-    .btn-row button:hover {
-      background: #3a3a3a;
+    input.switch::after {
+      content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px;
+      border-radius: 50%; background: #fff; transition: left 0.15s;
     }
-    .err-box {
-      background: #2a1515;
-      border-radius: 6px;
-      padding: 8px;
-      border: 1px solid #5c1d1d;
-      font-family: monospace;
-      font-size: 11px;
-      color: #fca5a5;
-      max-height: 90px;
-      overflow-y: auto;
-      white-space: pre-wrap;
+    input.switch:checked { background: #2fbf71; }
+    input.switch:checked::after { left: 16px; }
+    select {
+      background: #23262d; color: #eceef1; border: 0; border-radius: 7px;
+      padding: 4px 6px; font-size: 12px;
     }
-    .footer {
-      font-size: 11px;
-      color: #777;
-      text-align: center;
-      margin-top: 10px;
+
+    .log-box { max-height: 90px; overflow-y: auto; white-space: pre-wrap; }
+    .links { display: flex; gap: 6px; margin-bottom: 10px; }
+    .links a {
+      flex: 1; text-align: center; background: #181b21; border-radius: 9px;
+      padding: 7px 0; font-size: 12px; font-weight: 600; color: #eceef1;
     }
+    .links a:hover { background: #1f232b; text-decoration: none; }
+    .links a.pypi { color: #7dd3a8; }
+    .qs { display: flex; align-items: center; gap: 8px; background: #0b0d10; border-radius: 10px; padding: 8px 11px; }
+    .qs .mono { color: #9fd8bb; flex: 1; white-space: pre-wrap; }
+    .qs button { background: #23262d; color: #eceef1; border: 0; border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; flex: none; }
+    .footer { font-size: 11px; color: #6b7280; text-align: center; margin-top: 2px; }
   </style>
 </head>
 <body>
   <div class="header">
-    <div class="title">Agent Browser Bridge</div>
+    <div class="mark">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 3l2.2 5.3L20 9l-4.2 3.9 1.1 5.7L12 15.7l-4.9 2.9L8.2 12.9 4 9l5.8-.7L12 3z" fill="#2fbf71"/></svg>
+    </div>
+    <div>
+      <div class="title">Agent Browser Bridge</div>
+      <div class="subtitle" id="extVer">extension …</div>
+    </div>
     <div id="statusBadge" class="badge disconnected">Offline</div>
   </div>
 
-  <div class="section">
-    <div class="label">Bridge</div>
-    <div class="info-box">http://127.0.0.1:18999<br><span id="versions">checking…</span></div>
-  </div>
-
-  <div id="outdated" class="section warn">The daemon needs a newer extension. Update it from the <a href="https://microsoftedge.microsoft.com/addons/detail/agent-browser-bridge/dfkieodkfepoidihjapiggpjmfapanpd" target="_blank" style="color: #fca5a5;">Edge Add-ons store</a>, or reload the unpacked extension.</div>
-
-  <div id="fileAccessWarn" class="section warn">File access is off. Turn on "Allow access to file URLs" in edge://extensions &gt; Details for file:// navigation and uploads.</div>
-
-  <div id="errSection" class="section" style="display: none;">
-    <div class="label">Last error</div>
-    <div id="errBox" class="err-box"></div>
-  </div>
-
-  <div id="pairing" class="section pairing">
-    <div class="label">Pairing token</div>
-    <input id="pairToken" type="text" placeholder="paste the token from the daemon data dir" autocomplete="off">
-    <button id="pairSave">Save and reconnect</button>
-    <div id="pairMsg" class="label"></div>
-  </div>
-
-  <div class="section">
+  <div class="card">
+    <div class="mono">http://127.0.0.1:18999</div>
+    <div class="muted" id="versions" style="margin-top: 3px;">checking…</div>
     <div class="btn-row">
       <button id="reconnectBtn">Reconnect</button>
       <button id="diagBtn">Copy diagnostics</button>
     </div>
-    <div id="actionMsg" class="label" style="margin-top: 4px;"></div>
+    <div id="actionMsg" class="muted" style="margin-top: 5px;"></div>
   </div>
 
-  <div class="section">
+  <div id="outdated" class="warn">The daemon needs a newer extension. Update it from the <a href="https://microsoftedge.microsoft.com/addons/detail/agent-browser-bridge/dfkieodkfepoidihjapiggpjmfapanpd" target="_blank">Edge Add-ons store</a>, or reload the unpacked extension.</div>
+
+  <div id="fileAccessWarn" class="warn">File access is off. Turn on "Allow access to file URLs" in edge://extensions &gt; Details for file:// navigation and uploads.</div>
+
+  <div id="errSection" class="alert">
+    <div id="errBox" class="mono"></div>
+  </div>
+
+  <div id="pairing" class="card pairing">
+    <div class="label">Pairing token</div>
+    <input id="pairToken" type="text" placeholder="paste the token from the daemon data dir" autocomplete="off">
+    <button id="pairSave">Save and reconnect</button>
+    <div id="pairMsg" class="muted" style="margin-top: 5px;"></div>
+  </div>
+
+  <div class="card">
     <div class="label">Presence</div>
-    <div id="bannerStatus" class="info-box">Idle</div>
-    <div class="btn-row" style="margin-top: 6px;">
+    <div id="bannerStatus">Idle</div>
+    <div class="btn-row">
       <button id="pauseBtn">Pause this tab</button>
       <button id="desktopPauseBtn">Pause desktop</button>
     </div>
-    <div class="btn-row" style="margin-top: 6px; display: none;" id="forceClearRow">
+    <div class="btn-row" style="display: none;" id="forceClearRow">
       <button id="forceClearBtn">Force-clear all pauses</button>
     </div>
-    <label style="display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: #aaa;">
-      <input type="checkbox" id="bannerToggle" checked> Show the working pill in pages
-    </label>
-    <label style="display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: #aaa;">
-      <input type="checkbox" id="tabTitleToggle" checked> Tab title shows what the agent is doing
-    </label>
-    <label style="display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: #aaa;">
-      <input type="checkbox" id="spotlightToggle" checked> Spotlight: let the agent point at things in pages
-    </label>
-    <label style="display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: #aaa;">
-      <input type="checkbox" id="spotlightNeverDim"> Never dim the page (spotlight mode becomes a ring)
-    </label>
-    <label style="display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: #aaa;">
-      Label duration
-      <select id="spotlightDuration" style="font-size: 12px;">
+  </div>
+
+  <div class="card">
+    <div class="label">Agent name</div>
+    <input type="text" id="agentName" class="text-input" maxlength="24" placeholder="Your agent's name" autocomplete="off" style="margin-bottom: 2px;">
+    <div class="muted">Shown on the pill and the tab title. Leave blank to use the name your agent reports for itself.</div>
+  </div>
+
+  <div class="card">
+    <div class="label">Settings</div>
+    <div class="switch-row"><span class="grow">Show the working pill in pages</span><input type="checkbox" class="switch" id="bannerToggle" checked></div>
+    <div class="switch-row"><span class="grow">Tab title shows what the agent is doing</span><input type="checkbox" class="switch" id="tabTitleToggle" checked></div>
+    <div class="switch-row"><span class="grow">Spotlight: let the agent point at things in pages</span><input type="checkbox" class="switch" id="spotlightToggle" checked></div>
+    <div class="switch-row"><span class="grow">Never dim the page (spotlight becomes a ring)</span><input type="checkbox" class="switch" id="spotlightNeverDim"></div>
+    <div class="switch-row"><span class="grow">Spotlight label duration</span>
+      <select id="spotlightDuration">
         <option value="0.5">Short</option>
         <option value="1" selected>Normal</option>
         <option value="2">Long</option>
       </select>
-    </label>
-    <label style="display: block; margin-top: 6px; font-size: 12px; color: #aaa;">
-      Spotlight on banking / payment / webmail sites (hosts, comma-separated)
-      <input type="text" id="spotlightAllowlist" placeholder="e.g. mybank.example" style="width: 100%; margin-top: 4px; font-size: 12px; box-sizing: border-box;">
-    </label>
-  </div>
-
-  <div class="section">
-    <div class="label">Spotlight log (recent highlights, stored locally)</div>
-    <div id="spotlightLog" class="info-box">No highlights yet.</div>
-  </div>
-
-  <div class="section">
-    <div class="label">Active Tab</div>
-    <div id="tabInfo" class="info-box">Loading...</div>
-  </div>
-
-  <div class="section">
-    <div class="label">Last action</div>
-    <div id="logBox" class="log-box"></div>
-  </div>
-
-  <div class="section">
-    <div class="label">Quick Start</div>
-    <div class="info-box" style="line-height: 1.5; user-select: all; color: #a6e3a1;">
-      pip install agent-browser-bridge<br>
-      agent-bridge setup
+    </div>
+    <div style="padding-top: 8px;">
+      <div class="muted" style="margin-bottom: 4px;">Spotlight on banking / payment / webmail sites (hosts, comma-separated)</div>
+      <input type="text" id="spotlightAllowlist" class="text-input" placeholder="e.g. mybank.example" style="margin-bottom: 0;">
     </div>
   </div>
 
-  <div class="footer">
-    <a href="https://github.com/shanewas/agent-browser-bridge" target="_blank" style="color: #89b4fa; text-decoration: none;">GitHub: agent-browser-bridge</a> &middot; MIT
+  <div class="card">
+    <div class="label">Spotlight log (recent highlights, stored locally)</div>
+    <div id="spotlightLog" class="muted">No highlights yet.</div>
   </div>
+
+  <div class="card">
+    <div class="label">Active tab</div>
+    <div id="tabInfo" class="mono">Loading...</div>
+  </div>
+
+  <div class="card">
+    <div class="label">Last action</div>
+    <div id="logBox" class="mono log-box"></div>
+  </div>
+
+  <div class="links">
+    <a class="pypi" href="https://pypi.org/project/agent-browser-bridge/" target="_blank">PyPI</a>
+    <a href="https://github.com/shanewas/agent-browser-bridge" target="_blank">GitHub</a>
+    <a href="https://chromewebstore.google.com/detail/agent-browser-bridge/lknjdleggnheadkkjfngphdbcglalmmg" target="_blank">Chrome</a>
+    <a href="https://microsoftedge.microsoft.com/addons/detail/agent-browser-bridge/dfkieodkfepoidihjapiggpjmfapanpd" target="_blank">Edge</a>
+  </div>
+
+  <div class="label">Quick start</div>
+  <div class="qs" style="margin-bottom: 10px;">
+    <div class="mono">pip install agent-browser-bridge
+agent-bridge setup</div>
+    <button id="qsCopy">Copy</button>
+  </div>
+
+  <div class="footer">MIT · github.com/shanewas/agent-browser-bridge</div>
 
   <script src="popup.js"></script>
 </body>
