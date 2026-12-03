@@ -166,13 +166,149 @@ def test_banner_behaviour(tmp_path):
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["api"] and out["host_mounted"] and out["query_sent"]
     assert out["state_working"] == "working"
-    assert out["label"].startswith("Sigil Working")
+    assert out["label"] == "Sigil"
     assert "Clicking" in out["verb"]
     assert out["takeover_sent"] and out["untrusted_ignored"]
     assert out["state_paused"] == "paused"
     assert out["paused_label"].startswith("You")
     assert out["paused_class"]
     assert out["faded"] and out["still_faded_only_for_pill"]
+
+
+READABILITY_HARNESS = r"""
+import fs from "node:fs";
+
+const sent = [];
+let msgListener = null;
+
+function makeEl(tag) {
+  const el = {
+    tagName: String(tag || "div").toUpperCase(),
+    id: "",
+    children: [],
+    style: {},
+    _text: "",
+    _listeners: {},
+    _classes: new Set(),
+    isConnected: false,
+    classList: {
+      add: (c) => el._classes.add(c),
+      remove: (c) => el._classes.delete(c),
+      toggle: (c, force) => { if (force) el._classes.add(c); else el._classes.delete(c); },
+      contains: (c) => el._classes.has(c),
+    },
+    appendChild(child) { el.children.push(child); child.isConnected = true; return child; },
+    addEventListener(type, fn) { (el._listeners[type] = el._listeners[type] || []).push(fn); },
+    setAttribute() {},
+    attachShadow() { el._shadow = makeEl("shadow"); return el._shadow; },
+    getBoundingClientRect: () => ({ left: 400, right: 600, top: 12, bottom: 50 }),
+  };
+  Object.defineProperty(el, "className", {
+    get: () => [...el._classes].join(" "),
+    set: (v) => { el._classes = new Set(String(v).split(/\s+/).filter(Boolean)); },
+  });
+  Object.defineProperty(el, "textContent", {
+    get: () => el._text + el.children.map((c) => c.textContent).join(""),
+    set: (v) => { el._text = String(v); el.children = []; },
+  });
+  return el;
+}
+
+const documentElement = makeEl("html");
+const head = makeEl("head");
+globalThis.document = {
+  documentElement,
+  head,
+  title: "Fixture",
+  fullscreenElement: null,
+  createElement: (t) => makeEl(t),
+  addEventListener() {},
+  getElementById: () => null,
+};
+globalThis.window = { addEventListener() {}, __eabBanner: undefined };
+globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+globalThis.MutationObserver = class { observe() {} disconnect() {} };
+globalThis.chrome = {
+  runtime: {
+    onMessage: { addListener: (fn) => { msgListener = fn; } },
+    sendMessage: (m) => { sent.push(m); return undefined; },
+  },
+};
+
+const src = fs.readFileSync(process.argv[2], "utf8");
+eval(src);
+const banner = globalThis.window.__eabBanner;
+banner._setTimings({ labelMin: 300, doneHold: 500, errorHold: 700 });
+const host = documentElement.children.find((c) => c.id === "__eab_banner_host");
+const wrap = host._shadow.children.find((c) => c._classes.has("wrap"));
+const pill = wrap.children[0];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const out = {};
+
+// The doing text is what the pill shows next to the name.
+msgListener({ type: "BANNER", state: "working", agent: "Sigil", doing: "Returning to the Library", tabTitle: true });
+out.doing_shown = pill.children[2].textContent.includes("Returning to the Library");
+out.title_shows_doing = globalThis.document.title === "Sigil \u2014 Returning to the Library";
+
+// A faster label change coalesces: not applied yet, latest lands after the minimum.
+msgListener({ type: "BANNER", state: "working", agent: "Sigil", doing: "Opening the catalogue" });
+out.fast_change_held = pill.children[2].textContent.includes("Returning to the Library");
+await sleep(400);
+out.coalesced_applied = pill.children[2].textContent.includes("Opening the catalogue");
+
+// The burst ending lands on Done, holding the last text, title included.
+msgListener({ type: "BANNER", state: "hidden" });
+out.done_state = banner._state();
+out.done_label = pill.children[1].textContent;
+out.done_text = pill.children[2].textContent;
+out.done_title = globalThis.document.title;  // the page's title is back the moment work ends
+
+// Fresh work during the hold resumes in place: still on, straight to working.
+msgListener({ type: "BANNER", state: "working", agent: "Sigil", doing: "Checking the shelf" });
+out.resumed_state = banner._state();
+out.resumed_text = pill.children[2].textContent;
+out.wrap_stayed_on = wrap._classes.has("on");
+
+// Ending again, the done hold expires into a real hide and restores the title.
+msgListener({ type: "BANNER", state: "hidden" });
+await sleep(650);
+out.hidden_after_hold = banner._state();
+out.title_restored = globalThis.document.title === "Fixture";
+
+// An error holds longer than done and then hides.
+msgListener({ type: "BANNER", state: "working", agent: "Sigil", doing: "Returning to the Library" });
+msgListener({ type: "BANNER", state: "error", error: "Target not found: \"Save\"" });
+out.error_state = banner._state();
+out.error_text = pill.children[2].textContent;
+await sleep(850);
+out.error_hidden_after_hold = banner._state();
+
+console.log(JSON.stringify(out));
+"""
+
+
+def test_banner_readability(tmp_path):
+    harness = tmp_path / "readability_harness.mjs"
+    harness.write_text(READABILITY_HARNESS, encoding="utf-8")
+    proc = subprocess.run(
+        ["node", str(harness), str(EXT / "banner.js")],
+        capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert out["doing_shown"] and out["title_shows_doing"]
+    assert out["fast_change_held"] and out["coalesced_applied"]
+    assert out["done_state"] == "done"
+    assert out["done_label"] == "Done"
+    assert "Opening the catalogue" in out["done_text"]
+    assert out["done_title"] == "Fixture"
+    assert out["resumed_state"] == "working"
+    assert "Checking the shelf" in out["resumed_text"]
+    assert out["wrap_stayed_on"]
+    assert out["hidden_after_hold"] == "hidden"
+    assert out["title_restored"]
+    assert out["error_state"] == "error"
+    assert "Target not found" in out["error_text"]
+    assert out["error_hidden_after_hold"] == "hidden"
 
 
 PRESENCE_HARNESS = r"""
@@ -243,6 +379,10 @@ eval(src);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const out = {};
 const banner = globalThis.window.__eabBanner;
+// Shorten the done hold so the deferred-hide scenario below still ends
+// hidden on its original timeline (the hold itself is covered in
+// test_banner_readability).
+banner._setTimings({ doneHold: 400 });
 const host = documentElement.children.find((c) => c.id === "__eab_banner_host");
 const frameHost = documentElement.children.find((c) => c.id === "__eab_frame_host");
 out.frame_host_mounted = Boolean(frameHost);

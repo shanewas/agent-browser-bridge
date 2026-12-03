@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 4.5.0
+
+The pill is readable now, the popup is rebuilt, and the agent's name is yours to set.
+
+- The working pill shows what the agent is doing next to its name. The text never changes faster than once every 1.2 seconds: faster changes merge into the latest one, so nothing flashes past unread. When a burst of work ends, the pill lands on a Done state that holds for 4 seconds before fading, and a failed command shows an error pill for 6 seconds. New work during either hold resumes in place, and the tab title returns to the page the moment the work ends.
+- New popup setting: agent name. The pill, the tab title and the popup use the name you set. Leave it blank and the bridge uses the name your agent reports for itself.
+- The popup is rebuilt: calmer dark surfaces, switch-style settings, a slim error row instead of the red block, and a links row (PyPI, GitHub, Chrome Web Store, Microsoft Edge Add-ons) with a copy button for the quick-start commands.
+
 ## 4.4.0
 
 Spotlight: the agent can point at one thing in the page.

@@ -54,7 +54,8 @@ async function updateUI() {
   }
 
   const extVersion = chrome.runtime.getManifest().version;
-  setText("versions", st ? `daemon ${st.daemon_version || "?"} · extension ${extVersion}` : "daemon not running");
+  setText("extVer", `extension ${extVersion}`);
+  setText("versions", st ? `daemon ${st.daemon_version || "?"}` : "daemon not running");
   show("outdated", Boolean(st && st.extension_outdated));
   show("pairing", Boolean(st && st.pairing_required));
   if (chrome.extension && typeof chrome.extension.isAllowedFileSchemeAccess === "function") {
@@ -181,6 +182,33 @@ if (bannerEls.titleToggle) {
   }).catch(() => {});
   bannerEls.titleToggle.addEventListener("change", () => {
     chrome.storage.local.set({ tabTitleEnabled: bannerEls.titleToggle.checked }).catch(() => {});
+  });
+}
+
+// The user's name for their agent: stored locally, the worker applies it over
+// the name a client reports for itself (pill, tab title, presence line).
+const agentNameEl = document.getElementById("agentName");
+if (agentNameEl) {
+  chrome.storage.local.get("agentName").then((d) => {
+    if (d && typeof d.agentName === "string") agentNameEl.value = d.agentName;
+  }).catch(() => {});
+  agentNameEl.addEventListener("change", () => {
+    const v = agentNameEl.value.trim().slice(0, 24);
+    agentNameEl.value = v;
+    chrome.storage.local.set({ agentName: v }).catch(() => {});
+  });
+}
+
+const qsCopyBtn = document.getElementById("qsCopy");
+if (qsCopyBtn) {
+  qsCopyBtn.addEventListener("click", async () => {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText("pip install agent-browser-bridge\nagent-bridge setup");
+      copied = true;
+    } catch (e) {}
+    setText("actionMsg", copied ? "Quick start copied." : "Copy failed.");
+    setTimeout(() => setText("actionMsg", ""), 2000);
   });
 }
 
