@@ -13,3 +13,13 @@ Everything runs on your own machine through a local bridge: no cloud
 relay, no accounts, no telemetry. Install the free companion package
 (pip install agent-browser-bridge) and the extension connects to it
 automatically.
+
+The Python package is on PyPI: https://pypi.org/project/agent-browser-bridge/
+
+How to use it:
+1. Install this extension.
+2. On your computer, run: pip install agent-browser-bridge
+3. Run: agent-bridge setup
+4. Open the extension popup once and paste the pairing token if it asks for one.
+
+Your AI assistant can then work in your open tabs through the local bridge.
