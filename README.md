@@ -88,10 +88,82 @@ agent-bridge mcp-config --client claude
 agent-bridge mcp-config --client cursor
 ```
 
-The server speaks stdio JSON-RPC and exposes 51 tools: 34 `edge_*` tools for the browser and
+The server speaks stdio JSON-RPC and exposes 55 tools: 38 `edge_*` tools for the browser and
 17 `desktop_*` tools for the Windows desktop. The `edge_` prefix keeps the browser tools from
 colliding with Playwright MCP in a mixed setup. [`docs/agent-guide.md`](docs/agent-guide.md) is written for
 the agent rather than for you: snapshot first, act by ref, re-snapshot after navigation.
+
+---
+
+## Tools
+
+The MCP server exposes 55 tools. Browser tools carry the `edge_` prefix; desktop tools
+carry the `desktop_` prefix and are Windows only.
+
+### Browser (`edge_*`) — 38
+
+| Tool | What it does |
+| --- | --- |
+| `edge_back` | Navigate backwards in tab history. |
+| `edge_batch` | Execute a list of action steps sequentially in a single call. |
+| `edge_check_radio` | Check a radio button or checkbox by ref, selector, label text, or value attribute. |
+| `edge_click` | Click an element by ref, CSS selector, text, or coordinates. |
+| `edge_console` | Get recent console messages, errors, and unhandled exceptions. |
+| `edge_dblclick` | Double-click an element by ref, selector, text, or coordinates. |
+| `edge_dialog` | Configure browser dialog handling policy (accept, dismiss, manual). |
+| `edge_drag` | Drag from one target element/coordinate to another. |
+| `edge_eval` | Evaluate a JavaScript expression in the main frame context. |
+| `edge_fill` | Set text value of an input or textarea element. |
+| `edge_forward` | Navigate forward in tab history. |
+| `edge_group_list` | List open tab groups with their titles, colors, and window IDs. |
+| `edge_group_move` | Move tabs into a tab group (existing groupId, or a new group with optional title/color). |
+| `edge_group_ungroup` | Remove tabs from their tab group(s). |
+| `edge_history_delete` | Delete a URL from browsing history. |
+| `edge_history_search` | Search browsing history by text query over URLs and titles. |
+| `edge_hover` | Move cursor over an element by ref, selector, text, or coordinates. |
+| `edge_key` | Press a keyboard key or shortcut, such as Enter, Tab or Ctrl+A. |
+| `edge_navigate` | Navigate active tab to a URL. |
+| `edge_reload` | Reload the current page. |
+| `edge_rightclick` | Right-click an element by ref, selector, text, or coordinates. |
+| `edge_screenshot` | Capture screenshot of the viewport or a specific element. |
+| `edge_scroll` | Scroll the viewport or an element into view. |
+| `edge_select` | Select an option in a dropdown (<select>) element. |
+| `edge_set_doing` | Set the activity label the tab title shows while you work ("Deploying the cache rule"), so the user sees… |
+| `edge_snapshot` | Take a semantic accessibility snapshot with element roles, names and reference IDs. |
+| `edge_spotlight` | Point at one thing in the page so the user sees what you mean: a gradient ring around an element (ring), a… |
+| `edge_spotlight_clear` | Clear the Spotlight highlight on the tab. |
+| `edge_spotlight_status` | Whether a Spotlight highlight is showing on the tab, and if it ended, why (cleared_reason: expired, esc,… |
+| `edge_status` | Get status of the daemon, extension connection, and open tabs. |
+| `edge_tab_close` | Close a specific tab. |
+| `edge_tab_new` | Open a new tab with the given URL and re-pin session to it. |
+| `edge_tab_switch` | Switch active tab and re-pin the session to it. |
+| `edge_tabs` | List all open tabs across all Edge windows. |
+| `edge_text` | Read text content of an element. |
+| `edge_type` | Type text character-by-character with realistic key events. |
+| `edge_upload` | Upload file(s) to a file input. |
+| `edge_wait` | Wait for a condition: text, selector, ref, url regex, load, or network idle. |
+
+### Desktop (`desktop_*`) — 17
+
+| Tool | What it does |
+| --- | --- |
+| `desktop_click` | Move the pointer to a view-pixel point and click. |
+| `desktop_clipboard` | Get, set, or set and paste clipboard text. |
+| `desktop_cursor` | Where the pointer is, in view and display pixels, and which display it is on. |
+| `desktop_drag` | Press at 'from', drag to 'to', release. |
+| `desktop_focus` | Bring a window to the front. |
+| `desktop_hold` | Hold a key or combination down for a number of seconds. |
+| `desktop_key` | Press a key or combination: 'Return', 'Escape', 'Tab', 'ctrl+s', 'alt+Tab', 'ctrl+shift+Escape', 'F5', 'Page_Down'. |
+| `desktop_launch` | Start a program without a shell and wait for its window to appear. |
+| `desktop_move` | Move the pointer without clicking, to reveal a hover state. |
+| `desktop_notify` | Show a short notice on the on-screen overlay for the person at the keyboard, such as what you are about to do… |
+| `desktop_record` | Record the person's own clicks and keys (a screenshot per click) into <data dir>/recordings/<name>/, and on… |
+| `desktop_screen` | List the displays (numbered from 1, left to right) and the current coordinate space without capturing. |
+| `desktop_scroll` | Scroll the surface under the pointer, or under 'at'. |
+| `desktop_shot` | Capture a display and return the image plus its coordinate space (view, display, scale, monitor). |
+| `desktop_type` | Type literal text at the keyboard focus, as Unicode, independent of the keyboard layout. |
+| `desktop_window` | The foreground window (title, pid, process) without capturing. |
+| `desktop_windows` | List the open windows with their title, pid, process, rect, minimized and foreground state. |
 
 ---
 
