@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 4.5.1
+
+Agent-facing documentation only: no behavior change.
+
+- The MCP tool descriptions are rewritten for clarity: all 46 browser and desktop tools that had terse descriptions now state what the tool does, when to use it instead of its closest sibling, its side effects and what it returns, and every parameter carries a description (including `desktop_record`'s `op`).
+
 ## 4.5.0
 
 The pill is readable now, the popup is rebuilt, and the agent's name is yours to set.

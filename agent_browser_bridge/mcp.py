@@ -21,29 +21,29 @@ COMMON_TOOL_PROPERTIES = {
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "edge_status",
-        "description": "Get status of the daemon, extension connection, and open tabs.",
+        "description": "Report the state of the bridge: whether the daemon is running, whether the browser extension is connected, your agent label, and the open tabs. Read-only; nothing changes. Call it first when another call fails or returns user_takeover — a user pause shows in this result, and polling it is how you learn the pause has cleared.",
         "inputSchema": {"type": "object", "properties": {**COMMON_TOOL_PROPERTIES}},
     },
     {
         "name": "edge_tabs",
-        "description": "List all open tabs across all Edge windows.",
+        "description": "List every open tab across all browser windows, with tab IDs, titles, URLs, and which tab is active and pinned to this session. Read-only. Use the returned IDs with edge_tab_switch, edge_tab_close, and the tab-group tools. After switching tabs, take an edge_snapshot before targeting elements on the new page.",
         "inputSchema": {"type": "object", "properties": {**COMMON_TOOL_PROPERTIES}},
     },
     {
         "name": "edge_tab_switch",
-        "description": "Switch active tab and re-pin the session to it.",
+        "description": "Make an existing tab the active tab and pin this session to it, so later edge_* calls act on that tab instead of the previously pinned one. Get the ID from edge_tabs. The page changes with the tab: take a fresh edge_snapshot after switching, because refs come from the pinned tab's own snapshot.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "tabId": {"type": "integer", "description": "Tab ID to switch to."},
                 **COMMON_TOOL_PROPERTIES,
+                "tabId": {"type": "integer", "description": "ID of the tab to switch to, from edge_tabs."},
             },
             "required": ["tabId"],
         },
     },
     {
         "name": "edge_tab_new",
-        "description": "Open a new tab with the given URL and re-pin session to it.",
+        "description": "Open a new tab at the given URL (default about:blank) and pin this session to it, so later calls act on the new tab. It can open in a new window and join a named tab group; active=false keeps the current tab in front. Returns the new tab's ID. Use edge_navigate when you want to reuse the current tab instead of opening another.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -57,24 +57,24 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_tab_close",
-        "description": "Close a specific tab. Requires tabId.",
+        "description": "Close the tab with the given ID, from edge_tabs. The tab and everything on its page are discarded, and there is no undo — reopen the URL with edge_tab_new if you need it back. If you close this session's pinned tab, pin another with edge_tab_switch before making page calls.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "tabId": {"type": "integer", "description": "ID of tab to close."},
                 **COMMON_TOOL_PROPERTIES,
+                "tabId": {"type": "integer", "description": "ID of the tab to close, from edge_tabs."},
             },
             "required": ["tabId"],
         },
     },
     {
         "name": "edge_navigate",
-        "description": "Navigate active tab to a URL.",
+        "description": "Navigate the pinned tab to a URL, replacing the current page. wait='load' (default) returns after the page has loaded; wait='none' returns as soon as navigation starts. The visit is added to history, so edge_back can return. Refs from snapshots taken before the navigation no longer match — take a fresh edge_snapshot.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "url": {"type": "string", "description": "Target URL."},
-                "wait": {"type": "string", "enum": ["load", "none"], "default": "load"},
+                "wait": {"type": "string", "enum": ["load", "none"], "default": "load", "description": "'load' returns after the page load event; 'none' returns immediately. Default 'load'."},
                 **COMMON_TOOL_PROPERTIES,
             },
             "required": ["url"],
@@ -82,27 +82,27 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_back",
-        "description": "Navigate backwards in tab history.",
+        "description": "Move the pinned tab one step back in its browsing history, like the browser's Back button. The page changes, so refs from earlier snapshots may no longer match — take a fresh edge_snapshot before targeting elements. Use edge_forward to undo the move.",
         "inputSchema": {"type": "object", "properties": {**COMMON_TOOL_PROPERTIES}},
     },
     {
         "name": "edge_forward",
-        "description": "Navigate forward in tab history.",
+        "description": "Move the pinned tab one step forward in its browsing history, undoing an edge_back move. Only possible after the tab has gone back. The page changes, so refs from earlier snapshots may no longer match — take a fresh edge_snapshot before targeting elements.",
         "inputSchema": {"type": "object", "properties": {**COMMON_TOOL_PROPERTIES}},
     },
     {
         "name": "edge_reload",
-        "description": "Reload the current page.",
+        "description": "Reload the pinned tab's current page, like the browser's reload button. Unsaved form input and in-page state are discarded. The call returns once the reload has been triggered, not when the new page is ready — confirm with edge_wait (load or idle), then take a fresh edge_snapshot.",
         "inputSchema": {"type": "object", "properties": {**COMMON_TOOL_PROPERTIES}},
     },
     {
         "name": "edge_snapshot",
-        "description": "Take semantic accessibility snapshot returning element roles, names, and reference IDs (e.g. e1, f1e2).",
+        "description": "Return a text tree of the pinned tab's page: element roles, names, and ref IDs (e1 in the main frame, f1e2 inside iframes) that the other edge_* tools take as targets. Mode 'interactive' (default) lists actionable elements; 'full' also includes static text; 'compact' drops container headings and indentation. Refs go stale when the page changes — snapshot again after navigation. A truncated tree is flagged in the result.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "mode": {"type": "string", "enum": ["interactive", "full", "compact"], "default": "interactive"},
-                "frames": {"type": "boolean", "default": True},
+                "mode": {"type": "string", "enum": ["interactive", "full", "compact"], "default": "interactive", "description": "'interactive' (default): actionable elements only. 'full': also static text content. 'compact': interactive set without container headings or indentation."},
+                "frames": {"type": "boolean", "default": True, "description": "Include elements inside iframes, with frame-prefixed refs such as f1e2. Default true."},
                 "maxNodes": {"type": "integer", "default": 400, "description": "Truncate after N nodes (0 = unlimited)."},
                 **COMMON_TOOL_PROPERTIES,
             },
@@ -110,7 +110,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_click",
-        "description": "Click an element by ref (e.g. 'e1'), CSS selector, text, or coordinates.",
+        "description": "Click one element in the pinned tab. Identify it by ref from an edge_snapshot (preferred), or by a target/selector/text match, or by x/y viewport coordinates; with fallback on, targeting tries ref, then text, then a page scan, then coordinates. The element is scrolled into view before the click. A click can navigate or submit — take a fresh snapshot before the next targeted call. For clicking outside the browser, use desktop_click.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -120,68 +120,68 @@ TOOLS: list[dict[str, Any]] = [
                 "text": {"type": "string", "description": "Visible element text."},
                 "x": {"type": "number", "description": "X coordinate in viewport pixels."},
                 "y": {"type": "number", "description": "Y coordinate in viewport pixels."},
-                "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left"},
+                "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left", "description": "Mouse button to press: 'left' (default), 'right', or 'middle'. Prefer edge_rightclick for context menus."},
                 **COMMON_TOOL_PROPERTIES,
             },
         },
     },
     {
         "name": "edge_dblclick",
-        "description": "Double-click an element by ref, selector, text, or coordinates.",
+        "description": "Double-click one element in the pinned tab: two rapid clicks on the same point. Use it to open file or folder items, select a word, or enter edit mode in a grid or list. Identify the element by ref from an edge_snapshot (preferred), or by target/selector/text match, or x/y viewport coordinates; it is scrolled into view first. Use edge_click for an ordinary single click.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "ref": {"type": "string"},
-                "target": {"type": "string"},
-                "selector": {"type": "string"},
-                "text": {"type": "string"},
-                "x": {"type": "number"},
-                "y": {"type": "number"},
+                "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1')."},
+                "target": {"type": "string", "description": "Target text, CSS selector, or ref."},
+                "selector": {"type": "string", "description": "CSS selector."},
+                "text": {"type": "string", "description": "Visible element text."},
+                "x": {"type": "number", "description": "X coordinate in viewport pixels."},
+                "y": {"type": "number", "description": "Y coordinate in viewport pixels."},
                 **COMMON_TOOL_PROPERTIES,
             },
         },
     },
     {
         "name": "edge_rightclick",
-        "description": "Right-click an element by ref, selector, text, or coordinates.",
+        "description": "Right-click one element in the pinned tab to open its context menu. Identify the element by ref from an edge_snapshot (preferred), or by target/selector/text match, or x/y viewport coordinates. The menu opens and stays open — nothing in it is selected. Follow with edge_snapshot and edge_click to choose an item, or edge_key with 'Escape' to dismiss it.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "ref": {"type": "string"},
-                "target": {"type": "string"},
-                "selector": {"type": "string"},
-                "text": {"type": "string"},
-                "x": {"type": "number"},
-                "y": {"type": "number"},
+                "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1')."},
+                "target": {"type": "string", "description": "Target text, CSS selector, or ref."},
+                "selector": {"type": "string", "description": "CSS selector."},
+                "text": {"type": "string", "description": "Visible element text."},
+                "x": {"type": "number", "description": "X coordinate in viewport pixels."},
+                "y": {"type": "number", "description": "Y coordinate in viewport pixels."},
                 **COMMON_TOOL_PROPERTIES,
             },
         },
     },
     {
         "name": "edge_hover",
-        "description": "Move cursor over an element by ref, selector, text, or coordinates.",
+        "description": "Move the pointer over one element in the pinned tab and leave it there, without clicking. Use it to reveal hover-only UI: dropdown menus, tooltips, and buttons that appear on hover. Identify the element by ref from an edge_snapshot (preferred), or by target/selector/text match, or x/y viewport coordinates. Follow with edge_snapshot to read what appeared, then edge_click the revealed control.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "ref": {"type": "string"},
-                "target": {"type": "string"},
-                "selector": {"type": "string"},
-                "text": {"type": "string"},
-                "x": {"type": "number"},
-                "y": {"type": "number"},
+                "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1')."},
+                "target": {"type": "string", "description": "Target text, CSS selector, or ref."},
+                "selector": {"type": "string", "description": "CSS selector."},
+                "text": {"type": "string", "description": "Visible element text."},
+                "x": {"type": "number", "description": "X coordinate in viewport pixels."},
+                "y": {"type": "number", "description": "Y coordinate in viewport pixels."},
                 **COMMON_TOOL_PROPERTIES,
             },
         },
     },
     {
         "name": "edge_drag",
-        "description": "Drag from one target element/coordinate to another.",
+        "description": "Drag inside the pinned tab: press at 'from', move through intermediate steps, and release at 'to'. Each end is an element target (ref, selector, or text) or an {x, y} object in viewport pixels. Use for sliders, drag-to-reorder lists, range handles, and moving items between containers.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "from": {"description": "Source target or {x, y} coordinate."},
                 "to": {"description": "Destination target or {x, y} coordinate."},
-                "steps": {"type": "integer", "default": 10},
+                "steps": {"type": "integer", "default": 10, "description": "Intermediate pointer steps between press and release; more steps move more smoothly. Default 10."},
                 **COMMON_TOOL_PROPERTIES,
             },
             "required": ["from", "to"],
@@ -189,15 +189,15 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_fill",
-        "description": "Set text value of an input or textarea element.",
+        "description": "Set the value of an input, textarea, or editable element directly, without simulated keystrokes. By default the existing value is cleared first (clear=true); append=true adds to it instead. Use edge_fill when you know the final value. Use edge_type instead when the field reacts to individual keystrokes — autocomplete, masked inputs, search-as-you-type.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "ref": {"type": "string", "description": "Target ref (e.g. 'e1')."},
                 "target": {"type": "string", "description": "Target text, selector, or ref."},
                 "text": {"type": "string", "description": "Text to fill."},
-                "append": {"type": "boolean", "default": False},
-                "clear": {"type": "boolean", "default": True},
+                "append": {"type": "boolean", "default": False, "description": "Append the text to the existing value instead of replacing it. Default false."},
+                "clear": {"type": "boolean", "default": True, "description": "Clear the existing value before writing. Default true."},
                 **COMMON_TOOL_PROPERTIES,
             },
             "required": ["text"],
@@ -205,14 +205,14 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_type",
-        "description": "Type text character-by-character with realistic key events.",
+        "description": "Type text one character at a time with real key events. With ref or target, that element is focused first; with no target, the text goes to whatever element currently has focus. Use it when a field reacts per keystroke — autocomplete, search-as-you-type, masked inputs. Use edge_fill to set a value in one step when per-key events do not matter. delay is the pause between keystrokes in ms (default 20), so long text takes real time.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "text": {"type": "string", "description": "Text to type."},
                 "delay": {"type": "integer", "description": "Delay between keystrokes in ms. Default 20.", "default": 20},
-                "ref": {"type": "string"},
-                "target": {"type": "string"},
+                "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1') of the element to type into."},
+                "target": {"type": "string", "description": "Target text, CSS selector, or ref of the element to type into."},
                 **COMMON_TOOL_PROPERTIES,
             },
             "required": ["text"],
@@ -220,7 +220,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_key",
-        "description": "Press a keyboard key or shortcut (e.g. 'Enter', 'Tab', 'Escape', 'Ctrl+A').",
+        "description": "Press one key or a shortcut combination in the pinned tab, e.g. 'Enter', 'Tab', 'Escape', or 'Ctrl+A'. The key goes to the focused element, or to the page when nothing is focused. Use for submitting with Enter, closing menus and dialogs with Escape, and editing shortcuts. For typing whole strings use edge_type; for keys aimed at native apps or the OS, use desktop_key.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -232,12 +232,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_select",
-        "description": "Select an option in a dropdown (<select>) element.",
+        "description": "Choose an option in a native <select> dropdown in the pinned tab. Identify the dropdown by ref, target, or selector, and the option by its value attribute (value) or its visible text (label) — pass one of the two. The element receives input and change events, and the result lists all option labels. Custom dropdown widgets are not <select> elements: open those with edge_click and click the option.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "ref": {"type": "string"},
-                "target": {"type": "string"},
+                "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1')."},
+                "target": {"type": "string", "description": "Target text, CSS selector, or ref."},
                 "value": {"type": "string", "description": "Option value attribute."},
                 "label": {"type": "string", "description": "Visible option label text."},
                 **COMMON_TOOL_PROPERTIES,
@@ -246,7 +246,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_check_radio",
-        "description": "Check a radio button or checkbox by ref, selector, label text, or value attribute.",
+        "description": "Set a checkbox or radio button in the pinned tab to checked. Identify it by ref, by selector, by its label text (target or text), or by its value attribute. The input is clicked and then forced to checked, so calling it on an already-checked box changes nothing — it never unchecks. Selecting a radio clears the rest of its group, as a user click would. Input and change events fire, and the result reports the final checked state.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -261,12 +261,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_upload",
-        "description": "Upload file(s) to a file input.",
+        "description": "Attach local files to a file input (<input type=file>) in the pinned tab. files must be absolute paths; relative paths are rejected. Target the file input itself by ref, target, or selector — if the page hides it behind a styled button, target the input element. The extension needs 'Allow access to file URLs' enabled, or the call fails with file_access_required. The files are set on the input as if picked in the file dialog.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "ref": {"type": "string"},
-                "target": {"type": "string"},
+                "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1')."},
+                "target": {"type": "string", "description": "Target text, CSS selector, or ref."},
                 "files": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of files to upload."},
                 **COMMON_TOOL_PROPERTIES,
             },
@@ -275,50 +275,50 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_scroll",
-        "description": "Scroll the viewport or an element into view.",
+        "description": "Scroll the pinned tab. With a target (ref, target, or selector) and no x/y, the element is scrolled into view. Otherwise x and y are pixel deltas: positive y scrolls down, and when neither is given y defaults to 300. Deltas given together with a target scroll at that element's position. The result reports the distance scrolled, or scrolledIntoView for the target-only form.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "x": {"type": "number"},
-                "y": {"type": "number"},
-                "ref": {"type": "string"},
-                "target": {"type": "string"},
+                "x": {"type": "number", "description": "Horizontal scroll delta in pixels. Default 0."},
+                "y": {"type": "number", "description": "Vertical scroll delta in pixels; positive scrolls down. Default 300 when neither x nor y is given."},
+                "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1') of the element to scroll to or at."},
+                "target": {"type": "string", "description": "Target text, CSS selector, or ref of the element to scroll to or at."},
                 **COMMON_TOOL_PROPERTIES,
             },
         },
     },
     {
         "name": "edge_wait",
-        "description": "Wait for a condition: text, selector, ref, url regex, load, or network idle.",
+        "description": "Wait until one condition holds in the pinned tab. Pass exactly one condition: text appearing on the page, a selector matching an element, a ref resolving, the tab URL containing a substring or matching a /regex/flags pattern, load (page finished loading), or idle (no network requests in flight for 500 ms). The result says what matched and how long it waited. On timeout the call returns a timeout error, not success (default timeout 5000 ms).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "text": {"type": "string"},
-                "selector": {"type": "string"},
-                "ref": {"type": "string"},
-                "url": {"type": "string"},
-                "load": {"type": "boolean"},
-                "idle": {"type": "boolean"},
-                "timeout": {"type": "integer", "default": 5000},
+                "text": {"type": "string", "description": "Wait until this text is present on the page."},
+                "selector": {"type": "string", "description": "Wait until an element matches this CSS selector."},
+                "ref": {"type": "string", "description": "Wait until this snapshot ref resolves to an element."},
+                "url": {"type": "string", "description": "Wait until the tab URL contains this substring, or matches it as a /regex/flags pattern."},
+                "load": {"type": "boolean", "description": "Wait until the page has finished loading."},
+                "idle": {"type": "boolean", "description": "Wait until no network requests have been in flight for 500 ms."},
+                "timeout": {"type": "integer", "default": 5000, "description": "Milliseconds to wait before returning a timeout error. Default 5000."},
                 **COMMON_TOOL_PROPERTIES,
             },
         },
     },
     {
         "name": "edge_text",
-        "description": "Read text content of an element.",
+        "description": "Read the text of one element in the pinned tab — its rendered text, including nested elements. A target is required: a ref from an edge_snapshot (preferred), or a target/selector match; without one the call fails. The result is the element's text only, with no roles or refs. To read a whole page, use edge_snapshot with mode 'full'.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "ref": {"type": "string"},
-                "target": {"type": "string"},
+                "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1')."},
+                "target": {"type": "string", "description": "Target text, CSS selector, or ref."},
                 **COMMON_TOOL_PROPERTIES,
             },
         },
     },
     {
         "name": "edge_eval",
-        "description": "Evaluate a JavaScript expression in the main frame context.",
+        "description": "Run JavaScript in the pinned tab's main frame and return the result by value; promises are awaited. The code runs with the page's own privileges and can read or change anything on the page, including form values and stored data. Use it to inspect page state or do something the targeted tools cannot express — not as a substitute for them. A page exception comes back as an eval_error result with the exception text.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -330,12 +330,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_screenshot",
-        "description": "Capture screenshot of the viewport or a specific element.",
+        "description": "Capture an image of the pinned tab: the visible viewport by default, one element when 'of' gives a ref or selector, or an explicit clip box {x, y, width, height} in viewport pixels. The result includes the capture's scale factor — pass it back as scaleFactor in edge_spotlight when pointing at coordinates read from this image. For anything outside the browser window, use desktop_shot.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg"},
-                "quality": {"type": "integer", "default": 80},
+                "format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg", "description": "'jpeg' (default, smaller files) or 'png' (lossless; better for reading small text)."},
+                "quality": {"type": "integer", "default": 80, "description": "JPEG quality. Default 80. Ignored when format is 'png'."},
                 "clip": {"type": "object", "description": "Bounding box {x, y, width, height}"},
                 "of": {"type": "string", "description": "Target element ref or selector to clip to."},
                 **COMMON_TOOL_PROPERTIES,
@@ -344,23 +344,23 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_console",
-        "description": "Get recent console messages, errors, and unhandled exceptions.",
+        "description": "Return the console messages captured for the pinned tab — log, info, warning and error output plus unhandled exceptions — oldest first. Use it after an action that may have failed inside the page without visible change. Reading keeps the buffer; pass clear=true to empty it after reading so the next call shows only new messages.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "clear": {"type": "boolean", "default": False},
+                "clear": {"type": "boolean", "default": False, "description": "Empty the captured console buffer after returning it. Default false."},
                 **COMMON_TOOL_PROPERTIES,
             },
         },
     },
     {
         "name": "edge_dialog",
-        "description": "Configure browser dialog handling policy (accept, dismiss, manual).",
+        "description": "Set how the pinned tab handles JavaScript dialogs (alert, confirm, prompt) that appear after this call. policy 'accept' accepts them automatically, 'dismiss' dismisses them, and 'manual' leaves them for the user. promptText is the value entered when a prompt() is accepted. Set the policy before triggering an action that may open a dialog — an open dialog blocks most other page calls.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "policy": {"type": "string", "enum": ["accept", "dismiss", "manual"], "default": "accept"},
-                "promptText": {"type": "string"},
+                "policy": {"type": "string", "enum": ["accept", "dismiss", "manual"], "default": "accept", "description": "'accept' (default) accepts dialogs automatically; 'dismiss' dismisses them; 'manual' leaves them to the user."},
+                "promptText": {"type": "string", "description": "Text entered when a prompt() dialog is accepted."},
                 **COMMON_TOOL_PROPERTIES,
             },
             "required": ["policy"],
@@ -368,7 +368,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_history_search",
-        "description": "Search browsing history by text query over URLs and titles.",
+        "description": "Search the browser's history by text, matching page URLs and titles, most recent first. startTime and endTime (milliseconds since the epoch) limit the window. Read-only: nothing is changed or deleted. Use it to find a page that was visited earlier and get its exact URL — for example before reopening it with edge_tab_new, or before edge_history_delete.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -382,7 +382,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_history_delete",
-        "description": "Delete a URL from browsing history.",
+        "description": "Delete all history entries for one exact URL from the browser's history. The deletion is permanent and cannot be undone. Only that URL is removed — the same page under a different query string counts as a different URL and stays. Open tabs showing the page are not closed. Confirm the exact URL first with edge_history_search.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -431,7 +431,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_spotlight_clear",
-        "description": "Clear the Spotlight highlight on the tab. Idempotent; reports was_showing.",
+        "description": "Remove the Spotlight highlight set by edge_spotlight from the pinned tab. Safe to call when nothing is showing: the result reports was_showing, true if a highlight was up and is now cleared. Highlights also end on their own when their TTL expires or the user takes over the tab — use edge_spotlight_status to check the current state.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -451,7 +451,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_group_list",
-        "description": "List open tab groups with their titles, colors, and window IDs.",
+        "description": "List the browser's tab groups: each group's ID, title, color, and the window it is in. Read-only. Pass windowId to list only the groups of one window. Use a group ID with edge_group_move to add tabs to that group; use edge_tabs for the open tabs themselves.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -462,7 +462,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_group_move",
-        "description": "Move tabs into a tab group (existing groupId, or a new group with optional title/color).",
+        "description": "Move tabs into a tab group. With groupId, the tabs join that existing group (see edge_group_list); without it, a new group is created around them, and title and color apply to the new group. Grouping only organises the tab strip — the tabs stay open, their pages are untouched, and this session's pinned tab does not change.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -477,7 +477,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_group_ungroup",
-        "description": "Remove tabs from their tab group(s).",
+        "description": "Remove tabs from their tab groups. The tabs stay open, in place, with their pages untouched — only the grouping is removed. Tabs that are not in any group are ignored. Use edge_group_list to see the current groups, and edge_group_move to put tabs into a group instead.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -489,7 +489,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "edge_batch",
-        "description": "Execute a list of action steps sequentially in a single call.",
+        "description": "Run several edge actions in order within a single call, instead of one call per action. Each step is {action, params} or the flat form {action, ...params}, and steps act on the pinned tab. The batch stops at the first failed step and returns every step's result plus which step stopped it. Use for short, predictable sequences such as navigate, wait, snapshot. For exploration, single calls let you react to each result.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -535,23 +535,23 @@ DESKTOP_TOOLS: list[dict[str, Any]] = [
     _desktop_tool("desktop_screen",
                   "Windows only. List the displays (numbered from 1, left to right) and the current coordinate space without capturing.", {}),
     _desktop_tool("desktop_cursor",
-                  "Windows only. Where the pointer is, in view and display pixels, and which display it is on.", {}),
+                  "Windows only. Report where the mouse pointer is right now: its position in view pixels and in real display pixels, and which display it is on. Read-only — the pointer does not move. Use it to confirm the pointer landed where a desktop_click or desktop_move put it, or before reading coordinates off a desktop_shot.", {}),
     _desktop_tool("desktop_notify",
-                  "Windows only. Show a short notice on the on-screen overlay for the person at the keyboard, e.g. what you are about to do or that you are done.",
-                  {"text": {"type": "string", "maxLength": 200},
+                  "Windows only. Show a short message on the on-screen overlay for the person at the keyboard — for example that you are about to start a visible action, or that a task is finished. The overlay must be running for anything to appear. text is limited to 200 characters and stays for 'seconds' (0.5-30, default 4). Nothing is clicked, typed, or recorded by this call.",
+                  {"text": {"type": "string", "maxLength": 200, "description": "Message to show on the overlay. Max 200 characters."},
                    "seconds": {"type": "number", "minimum": 0.5, "maximum": 30, "description": "How long it stays. Default 4."}},
                   ["text"]),
     _desktop_tool("desktop_record",
                   "Windows only. Record the person's own clicks and keys (a screenshot per click) into <data dir>/recordings/<name>/, and on stop write a SKILL.md with numbered steps an agent can replay. The overlay shows a red banner for the whole recording and start refuses when the overlay is off; keys typed into password fields are recorded too and repeated in the skill, so say so before starting.",
-                  {"op": {"type": "string", "enum": ["start", "stop", "status"]},
+                  {"op": {"type": "string", "enum": ["start", "stop", "status"], "description": "'start' begins a recording, 'stop' ends it and writes the SKILL.md, 'status' reports whether a recording is running."},
                    "name": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$", "description": "Recording name. Default rec-<timestamp>."},
                    "describe": {"type": "string", "maxLength": 200, "description": "One line for the skill's description."}},
                   ["op"]),
     _desktop_tool("desktop_window",
                   "Windows only. The foreground window (title, pid, process) without capturing. Check it before desktop_type or desktop_key: keys go to whatever is in front.", {}),
     _desktop_tool("desktop_click",
-                  "Windows only. Move the pointer to a view-pixel point and click. A point outside the view is refused, not clamped.",
-                  {"at": POINT, "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left"},
+                  "Windows only. Move the real mouse pointer to a point and click, acting on whatever application is in front — not only the browser. Read the point off the latest desktop_shot of that monitor, in view pixels; a point outside the view is refused, not clamped. count=2 double-clicks and count=3 selects a line (left button only). For elements inside a web page, edge_click targets them by ref and is more precise.",
+                  {"at": POINT, "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left", "description": "Mouse button to use. Default 'left'."},
                    "count": {"type": "integer", "minimum": 1, "maximum": 3, "description": "2 double-clicks, 3 selects a line (left button only)."},
                    "modifiers": MODIFIERS, "window": WINDOW_SELECTOR}, ["at"]),
     _desktop_tool("desktop_move",
@@ -564,36 +564,36 @@ DESKTOP_TOOLS: list[dict[str, Any]] = [
                                "description": "Waypoints in view pixels visited between 'from' and 'to' without lifting the button."},
                    "modifiers": MODIFIERS, "window": WINDOW_SELECTOR}, ["from", "to"]),
     _desktop_tool("desktop_scroll",
-                  "Windows only. Scroll the surface under the pointer, or under 'at'.",
-                  {"direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+                  "Windows only. Scroll with the mouse wheel. The surface under the pointer receives the scroll, or the surface under 'at' when a point is given. direction is 'up', 'down', 'left', or 'right'; amount is the number of wheel notches (default 3). Pass a window selector when the target window is not the one under the pointer. Take a desktop_shot afterwards to confirm the view moved.",
+                  {"direction": {"type": "string", "enum": ["up", "down", "left", "right"], "description": "Scroll direction: 'up', 'down', 'left', or 'right'."},
                    "amount": {"type": "integer", "minimum": 1, "description": "Wheel notches. Default 3."},
                    "at": POINT, "modifiers": MODIFIERS, "window": WINDOW_SELECTOR}, ["direction"]),
     _desktop_tool("desktop_type",
-                  "Windows only. Type literal text at the keyboard focus, as Unicode, independent of the keyboard layout.",
-                  {"text": {"type": "string"}}, ["text"]),
+                  "Windows only. Type literal text at the current keyboard focus, sent as Unicode so the keyboard layout does not matter. The text goes to the foreground window, whatever it is — check it with desktop_window first, and focus the right field with desktop_focus or a click before typing. For long or non-Latin text, desktop_clipboard with op 'paste' is faster and more reliable.",
+                  {"text": {"type": "string", "description": "The exact text to type at the current focus."}}, ["text"]),
     _desktop_tool("desktop_key",
-                  "Windows only. Press a key or combination: 'Return', 'Escape', 'Tab', 'ctrl+s', 'alt+Tab', 'ctrl+shift+Escape', 'F5', 'Page_Down'.",
-                  {"combo": {"type": "string"}, "repeat": {"type": "integer", "minimum": 1, "maximum": 100}}, ["combo"]),
+                  "Windows only. Press a key or key combination on the real keyboard: single keys like 'Return', 'Escape', 'Tab', 'F5', 'Page_Down', or combinations like 'ctrl+s', 'alt+Tab', 'ctrl+shift+Escape'. The keys go to the foreground window — check it with desktop_window first. repeat presses the same combination several times (1-100). For keys inside a web page, edge_key aims at the tab; desktop_key is for native apps and OS dialogs.",
+                  {"combo": {"type": "string", "description": "Key or combination to press, e.g. 'Return' or 'ctrl+s'."}, "repeat": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Press the combination this many times (1-100). Omit for a single press."}}, ["combo"]),
     _desktop_tool("desktop_hold",
-                  "Windows only. Hold a key or combination down for a number of seconds.",
-                  {"combo": {"type": "string"}, "seconds": {"type": "number", "minimum": 0, "maximum": 100}}, ["combo", "seconds"]),
+                  "Windows only. Hold a key or key combination down for 'seconds', then release it. Use it to keep a modifier held during a separate action, or to hold an arrow or Page key to keep moving. combo uses the same names as desktop_key — 'ctrl', 'shift', 'alt+shift', a letter, or a function key. seconds runs from 0 to 100, and the call returns only after the key is released.",
+                  {"combo": {"type": "string", "description": "Key or combination to hold down, e.g. 'ctrl' or 'alt+shift'."}, "seconds": {"type": "number", "minimum": 0, "maximum": 100, "description": "How long to hold the key down, in seconds (0-100)."}}, ["combo", "seconds"]),
     _desktop_tool("desktop_windows",
-                  "Windows only. List the open windows with their title, pid, process, rect, minimized and foreground state.", {}),
+                  "Windows only. List every open window with its title, pid, process name, rectangle, and minimized and foreground state. Read-only. Use the returned titles, processes, and pids to aim desktop_focus, or as the window selector on desktop_shot and the pointer tools, so coordinates stay tied to one window even when it moves.", {}),
     _desktop_tool("desktop_focus",
-                  "Windows only. Bring a window to the front. It waits up to waitSeconds for the window to appear.",
-                  {"title": {"type": "string"}, "process": {"type": "string"},
-                   "pid": {"type": "integer", "minimum": 1},
+                  "Windows only. Bring one window to the foreground so it receives the keyboard and pointer. Identify it by title, process name, or pid — see desktop_windows for the current values; at least one of the three is needed. If no matching window exists yet, the call waits up to waitSeconds (default 5) for one to appear. Confirm the result with desktop_window before typing or pressing keys.",
+                  {"title": {"type": "string", "description": "Title of the window to bring forward, from desktop_windows."}, "process": {"type": "string", "description": "Process name of the window to bring forward, from desktop_windows."},
+                   "pid": {"type": "integer", "minimum": 1, "description": "Process ID of the window to bring forward, from desktop_windows."},
                    "waitSeconds": {"type": "number", "minimum": 0, "maximum": 30, "description": "How long to wait for the window. Default 5."}}),
     _desktop_tool("desktop_launch",
-                  "Windows only. Start a program without a shell and wait for its window to appear.",
-                  {"command": {"type": "string"},
-                   "args": {"type": "array", "items": {"type": "string"}},
+                  "Windows only. Start a program directly, without a shell, and wait for its window to appear. command is the executable; args are passed as separate arguments, with no shell quoting, pipes, or redirection. The call waits up to waitSeconds (default 10); title and process narrow which window counts as the program's when several appear. If the program is already running, use desktop_focus instead.",
+                  {"command": {"type": "string", "description": "Executable to start, as a path or a name found on PATH. Started directly, without a shell."},
+                   "args": {"type": "array", "items": {"type": "string"}, "description": "Arguments for the program, as separate strings."},
                    "waitSeconds": {"type": "number", "minimum": 0, "maximum": 30, "description": "How long to wait for the window. Default 10."},
-                   "title": {"type": "string"}, "process": {"type": "string"}}, ["command"]),
+                   "title": {"type": "string", "description": "Only accept a window with this title as the launched program's window."}, "process": {"type": "string", "description": "Only accept a window owned by this process name as the launched program's window."}}, ["command"]),
     _desktop_tool("desktop_clipboard",
-                  "Windows only. Get, set, or set and paste clipboard text. Paste is the reliable route for long or non-Latin text.",
-                  {"op": {"type": "string", "enum": ["get", "set", "paste"]},
-                   "text": {"type": "string"}}, ["op"]),
+                  "Windows only. Read or write the clipboard text. op 'get' returns the current clipboard text and changes nothing. op 'set' replaces the clipboard with text. op 'paste' sets the clipboard to text and pastes it into the focused window in one step — the reliable route for long or non-Latin text. 'set' and 'paste' overwrite whatever was on the clipboard before.",
+                  {"op": {"type": "string", "enum": ["get", "set", "paste"], "description": "'get' reads the clipboard, 'set' writes it, 'paste' writes it and pastes at the focus."},
+                   "text": {"type": "string", "description": "Text to put on the clipboard. Needed for op 'set' and 'paste'."}}, ["op"]),
 ]
 TOOLS.extend(DESKTOP_TOOLS)
 
