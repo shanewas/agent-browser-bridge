@@ -184,6 +184,15 @@ if (bannerEls.titleToggle) {
     chrome.storage.local.set({ tabTitleEnabled: bannerEls.titleToggle.checked }).catch(() => {});
   });
 }
+const lockToggleEl = document.getElementById("lockToggle");
+if (lockToggleEl) {
+  chrome.storage.local.get("lockEnabled").then((d) => {
+    lockToggleEl.checked = !(d && d.lockEnabled === false);
+  }).catch(() => {});
+  lockToggleEl.addEventListener("change", () => {
+    chrome.storage.local.set({ lockEnabled: lockToggleEl.checked }).catch(() => {});
+  });
+}
 
 // The user's name for their agent: stored locally, the worker applies it over
 // the name a client reports for itself (pill, tab title, presence line).
