@@ -380,10 +380,36 @@
     return { tag: el.tagName.toLowerCase(), role, name: nameOf(el, role) || labelText(el) || "" };
   }
 
+  // Page version for the worker's snapshot cache: a counter bumped by real
+  // DOM change, plus an id unique to this document so a counter that resets
+  // on navigation can never collide with the old document's. Bridge-owned
+  // nodes (the ring, the pill hosts) and <head> churn (the pill rewrites
+  // the title while it shows) are not page change and never bump it. CSS-
+  // only changes are out of scope by design: attributes are not observed.
+  let mutationGen = 0;
+  const docId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  function recordIsOwnNoise(record) {
+    const targetEl = record.target && record.target.nodeType === 1
+      ? record.target : (record.target && record.target.parentElement);
+    if (document.head && targetEl && document.head.contains(targetEl)) return true;
+    const nodes = [...(record.addedNodes || []), ...(record.removedNodes || [])];
+    if (nodes.length === 0) return false; // characterData in the body is real change
+    return nodes.every(n => n.nodeType === 1 && typeof n.id === "string" && n.id.startsWith("__eab"));
+  }
+  try {
+    const mo = new MutationObserver((records) => {
+      if (records.some(r => !recordIsOwnNoise(r))) mutationGen += 1;
+    });
+    if (document.documentElement) mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  } catch (e) {}
+  function mutationState() {
+    return { gen: mutationGen, docId };
+  }
+
   window.__eabLib = {
     INTERACTIVE_ROLES, CONTAINER_TAGS, roleOf, nameOf, ownText, collapse, labelText, isVisible,
     childElements, queryAllDeep, rectOf, center, highlight, frameInfo, iframeIndex,
     deepFromPoint, deepActive, controlAt, isSensitiveInput, containsSensitiveInput,
-    enumerateSensitiveFields, descriptorOf
+    enumerateSensitiveFields, descriptorOf, mutationState
   };
 })();
