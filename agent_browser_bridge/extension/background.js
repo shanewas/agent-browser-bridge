@@ -95,7 +95,7 @@ async function connectWebSocket(force = false) {
         clearTimeout(helloTimer);
         helloTimer = null;
       }
-      const hello = { version: chrome.runtime.getManifest().version, id: chrome.runtime.id };
+      const hello = { version: chrome.runtime.getManifest().version, id: chrome.runtime.id, ua: navigator.userAgent };
       const token = await pairToken();
       if (token) {
         let proof = null;

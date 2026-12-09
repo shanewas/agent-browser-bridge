@@ -91,7 +91,7 @@ def test_doctor_json_shape_hides_token(paired_daemon, tmp_path):
     body = json.loads(out)
     assert body["success"] is True
     assert [c["name"] for c in body["checks"]] == [
-        "daemon", "token", "extension", "versions", "tabs", "file-access", "pairing", "desktop",
+        "daemon", "token", "extension", "browser", "versions", "tabs", "file-access", "pairing", "desktop",
         "desktop-launch", "pid", "launcher", "package", "path", "elevation", "mcp"]
     token = (paired_daemon.home / "token").read_text(encoding="utf-8").strip()
     assert token not in out

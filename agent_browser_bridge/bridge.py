@@ -231,6 +231,13 @@ def setup_logging(home_dir: Path):
     logger.addHandler(handler)
 
 
+def _chromium_major(ua: str | None) -> int | None:
+    if not ua:
+        return None
+    m = re.search(r"(?:Chrome|Edg|Chromium)/(\d+)", ua)
+    return int(m.group(1)) if m else None
+
+
 def parse_version(v: str | None) -> tuple[int, ...]:
     if not v:
         return (0, 0, 0)
@@ -331,6 +338,8 @@ class BridgeState:
         self.lock = threading.RLock()
         self.ext: WebSocketConnection | None = None
         self.ext_version: str | None = None
+        self.ext_ua: str | None = None
+        self.timings: dict[str, dict] = {}
         self.ext_instance: str | None = None
         self.rejected_instance: str | None = None
         self.ext_accepted: bool = False
@@ -730,6 +739,14 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 paused_count = len(state.live_paused_tabs_locked())
                 desktop_paused = state.desktop_paused
                 agent_label = state.last_agent
+                ext_ua = state.ext_ua
+                timings = {
+                    a: {"n": t["n"],
+                        "avg_ms": round(t["total_ms"] / t["n"], 2),
+                        "avg_ext_ms": round(t["ext_ms"] / t["n"], 2),
+                        "max_ms": round(t["max_ms"], 2)}
+                    for a, t in state.timings.items() if t["n"]
+                }
 
             payload = {
                 "bridge_running": True,
@@ -749,6 +766,9 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                              or parse_version(ext_ver) >= parse_version(SPOTLIGHT_MIN_EXTENSION)],
                 "paused_tabs": paused_count,
                 "desktop_paused": desktop_paused,
+                "browser_ua": ext_ua,
+                "chromium_major": _chromium_major(ext_ua),
+                "timings": timings,
                 "agent": agent_label,
                 "pin": pin_tab,
                 "pairing_required": state.pairing_required,
@@ -955,6 +975,8 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 if state.rejected_instance == instance:
                     state.rejected_instance = None
                 state.accept_extension_locked(ws_conn, version, instance)
+                ua = hello.get("ua")
+                state.ext_ua = ua if isinstance(ua, str) else None
 
         with state.lock:
             if not state.is_active_locked(ws_conn):
@@ -1331,9 +1353,22 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
         finally:
             state.desktop_lock.release()
 
+    @staticmethod
+    def _record_timing(state, action, total_ms, ext_ms):
+        with state.lock:
+            t = state.timings.get(action)
+            if t is None:
+                t = state.timings[action] = {"n": 0, "total_ms": 0.0, "ext_ms": 0.0, "max_ms": 0.0}
+            t["n"] += 1
+            t["total_ms"] += total_ms
+            t["ext_ms"] += ext_ms
+            if total_ms > t["max_ms"]:
+                t["max_ms"] = total_ms
+
     def _dispatch_once(self, state, action, params, deadline, tab_scoped, agent=None, doing=None):
         if action.startswith("desktop_"):
             return BridgeRequestHandler._dispatch_desktop(state, action, params, deadline)
+        t_start = time.perf_counter()
         fwd_params = dict(params)
         if tab_scoped:
             fwd_params["deadlineMs"] = int(max(time.time(), deadline - DEADLINE_MARGIN_SEC) * 1000)
@@ -1348,6 +1383,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
             # An explicit clear: the worker must see the key with a null
             # value, or it cannot tell "cleared" from "not mentioned".
             cmd_payload["doing"] = None
+        t_sent = None
         with state.lock:
             live = bool(state.ext and not state.ext.closed and state.ext_accepted)
             if live:
@@ -1355,6 +1391,8 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 if not state.ext.send_text(json.dumps(cmd_payload)):
                     state.pending.pop(cmd_id, None)
                     live = False
+                else:
+                    t_sent = time.perf_counter()
         if not live:
             return ({"success": False, "code": "extension_offline",
                      "error": "Edge extension is not connected. Open Edge and check the Agent Browser Bridge popup shows Connected."}, 504)
@@ -1365,6 +1403,10 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
             if finished:
                 res = state.results.pop(cmd_id, None)
                 if res is not None:
+                    t_end = time.perf_counter()
+                    self._record_timing(state, action,
+                                        (t_end - t_start) * 1000,
+                                        (t_end - (t_sent or t_start)) * 1000)
                     if (action.startswith("spotlight") and isinstance(res, dict)
                             and not res.get("success")
                             and (res.get("code") == "unknown_action"

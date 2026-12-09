@@ -277,6 +277,13 @@ def _handle_doctor(port: int, opt_json: bool) -> int:
             ext_detail += f" (another browser rejected: instance {rej})"
         add("extension", connected, ext_detail,
             "" if connected else "open Edge and check the popup shows Connected")
+        major = st.get("chromium_major")
+        if connected and major is not None:
+            fresh = major >= config.CHROMIUM_FLOOR_MAJOR
+            add("browser", fresh, f"Chromium {major}",
+                "" if fresh else "update the browser: this Chromium is older than the bridge's tested floor")
+        elif connected:
+            add("browser", True, "version not reported by this extension", "")
         ext_v, dae_v = st.get("extension_version"), st.get("daemon_version")
         if dae_v is not None and dae_v != __version__:
             add("versions", False, f"CLI {__version__} differs from daemon {dae_v}",
