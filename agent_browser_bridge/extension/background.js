@@ -708,10 +708,10 @@ function handleBannerMessage(msg, sender, sendResponse) {
       sendResponse({ ok: true });
       return true;
     case "LOCK_TAKEOVER":
-      // A trusted press inside a locked tab, possibly mid-command (a batch is
-      // one long command, where USER_INPUT's in-flight guard would swallow
-      // it): the press takes control; the in-flight action completes and the
-      // pause gate stops the rest.
+      // A trusted press inside a locked tab with no command in flight (the
+      // content script gates out the agent's own CDP presses, which are
+      // indistinguishable from physical ones while a command runs): the
+      // press takes control and the pause gate stops further dispatch.
       if (tabId !== null && !pausedTabs.has(tabId)) setPaused(tabId, true);
       sendResponse({ ok: true });
       return true;

@@ -82,10 +82,14 @@
   // While the worker says this tab is locked, the user's own scroll and
   // keyboard are filtered here, in every frame, so a stray scroll or key
   // cannot move the page under the agent. Clicks are never filtered: a
-  // trusted press is the takeover gesture and is reported as LOCK_TAKEOVER.
-  // Filters suspend while a command is in flight (the worker sends that
-  // flag): the agent's own CDP keys and wheel events are trusted too, and
-  // their default actions are exactly what the filters would eat.
+  // trusted press with no command in flight is the takeover gesture and is
+  // reported as LOCK_TAKEOVER. A press while a command is in flight is
+  // never reported: the agent's own CDP presses are trusted too, so a
+  // mid-command press cannot be told apart from the agent's own input -
+  // it is ignored, and the pill and Alt+Shift+B stay the mid-command
+  // gestures. Filters likewise suspend while a command is in flight: the
+  // agent's own CDP keys and wheel events are trusted, and their default
+  // actions are exactly what the filters would eat.
   // Dead-man rule: LOCK_STATE repeats on a heartbeat while locked; if none
   // arrives for LOCK_DEADMAN_MS the worker is gone and the lock releases
   // itself here. Constants and the key classification mirror lock_lib.js
@@ -96,6 +100,7 @@
   var lockScroll = new Map(); // element -> {top, left} positions the lock holds
   var lockRestores = [];      // timestamps of recent scroll restores
   var lockPressAt = 0;
+  var lockInflightEndAt = 0;  // last time a command was in flight (state-lag grace)
 
   var LOCK_FILTER_KEYS = new Set([
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -112,6 +117,14 @@
 
   function lockFiltering() {
     return lockState.locked && !lockState.inflight;
+  }
+
+  // True while the agent is acting on this tab, plus a short grace after:
+  // the inflight flag reaches this script a message hop behind the worker,
+  // so input landing just after a command ends can still be the tail of
+  // the agent's own dispatched input.
+  function lockAgentActive() {
+    return lockState.inflight || (Date.now() - lockInflightEndAt < 500);
   }
 
   function lockSend(msg) {
@@ -136,7 +149,9 @@
     chrome.runtime.onMessage.addListener(function (msg) {
       if (!msg || msg.type !== "LOCK_STATE") return;
       var wasLocked = lockState.locked;
+      var wasInflight = lockState.inflight;
       lockState = { locked: Boolean(msg.locked), inflight: Boolean(msg.inflight) };
+      if (lockState.inflight || wasInflight) lockInflightEndAt = Date.now();
       if (lockState.locked) {
         lockArmDeadman();
         if (!wasLocked) {
@@ -165,7 +180,7 @@
   }, true);
 
   window.addEventListener("pointerdown", function (e) {
-    if (!e.isTrusted || !lockState.locked) return;
+    if (!e.isTrusted || !lockState.locked || lockAgentActive()) return;
     var now = Date.now();
     if (now - lockPressAt < 1000) return;
     lockPressAt = now;
@@ -180,7 +195,7 @@
     if (!lockState.locked) return;
     var el = e.target === document || e.target === window ? document.documentElement : e.target;
     if (!el || typeof el.scrollTop !== "number") return;
-    if (lockState.inflight) {
+    if (lockAgentActive()) {
       lockScroll.set(el, { top: el.scrollTop, left: el.scrollLeft });
       return;
     }
