@@ -18,6 +18,10 @@ TOKEN_HEADER = "X-Bridge-Token"
 # The oldest extension this daemon drives in full. Store review lags a release by days, so version
 # checks compare against this floor, not against the daemon's own version.
 MIN_EXTENSION_VERSION = "2.6.0"
+# The oldest Chromium the bridge is tested against. doctor surfaces the
+# connected browser's Chromium major against this floor (a staleness
+# signal, not a claim about the latest stable release).
+CHROMIUM_FLOOR_MAJOR = 120
 MAX_CALL_TIMEOUT_SEC = 120.0
 DEFAULT_SESSION_IDLE_TTL_SEC = 24 * 60 * 60.0
 

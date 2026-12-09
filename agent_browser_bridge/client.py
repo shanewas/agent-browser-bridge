@@ -96,6 +96,12 @@ def _probe_status(port: int) -> dict | None:
         return None
 
 
+# A /status probe before every send costs a full HTTP round trip per action.
+# A client that just heard from the daemon trusts that for this long and
+# re-probes only after the window lapses or a send fails.
+_ALIVE_TTL_SEC = 5.0
+
+
 def ensure_bridge_running(port=None, wait_for_extension=True, timeout=12.0) -> bool:
     """Ensure the bridge daemon is running, spawning it if necessary."""
     p = port or config.port()
@@ -165,7 +171,17 @@ class Edge:
         self._degraded_warned = False
         self._reminting = False
         self._last_tab_id = None
+        self._alive_until = 0.0
         self._conn: http.client.HTTPConnection | None = None
+
+    def _daemon_running(self) -> bool:
+        if time.time() < self._alive_until:
+            return True
+        status = _probe_status(self.port)
+        ok = bool(status and status.get("bridge_running"))
+        if ok:
+            self._alive_until = time.time() + _ALIVE_TTL_SEC
+        return ok
 
     def _get_connection(self, timeout: float) -> http.client.HTTPConnection:
         # A request written to a socket the daemon already closed is lost after it leaves, and
@@ -181,15 +197,13 @@ class Edge:
 
     def _send_once(self, action: str, params: dict | None = None, timeout: int | None = None) -> dict:
         """Send an action to the daemon over loopback HTTP POST /exec."""
-        if self.auto_start:
-            status = _probe_status(self.port)
-            if status is None or not status.get("bridge_running"):
-                ensure_bridge_running(port=self.port, wait_for_extension=False, timeout=6.0)
+        if self.auto_start and not self._daemon_running():
+            if ensure_bridge_running(port=self.port, wait_for_extension=False, timeout=6.0):
+                self._alive_until = time.time() + _ALIVE_TTL_SEC
 
         token = self.token or config.read_token()
         if token is None:
-            status = _probe_status(self.port)
-            if status is None or not status.get("bridge_running"):
+            if not self._daemon_running():
                 return {
                     "success": False,
                     "code": "daemon_unreachable",
@@ -242,6 +256,7 @@ class Edge:
             except (OSError, http.client.HTTPException) as e:
                 # The daemon never got the whole request, so a second try on a fresh connection can't run it twice.
                 self.close()
+                self._alive_until = 0.0
                 if attempt == 1:
                     return {
                         "success": False,
@@ -253,6 +268,7 @@ class Edge:
             raw = conn.getresponse().read().decode("utf-8", errors="replace")
         except TimeoutError:
             self.close()
+            self._alive_until = 0.0
             return {
                 "success": False,
                 "code": "timeout",
@@ -260,6 +276,7 @@ class Edge:
             }
         except (OSError, http.client.HTTPException) as e:
             self.close()
+            self._alive_until = 0.0
             return {
                 "success": False,
                 "code": "connection_lost",
@@ -271,6 +288,8 @@ class Edge:
             data = None
         if not isinstance(data, dict):
             data = {"success": False, "code": "bad_response", "error": raw}
+        else:
+            self._alive_until = time.time() + _ALIVE_TTL_SEC
 
         # Session pinning maintenance
         if self.pin and self.session_token is None:

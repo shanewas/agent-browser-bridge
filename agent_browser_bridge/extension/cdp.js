@@ -16,8 +16,11 @@ export function isDetachError(msg) {
 // Attaching makes Edge show its "started debugging this browser" bar, which shrinks the
 // viewport as it slides in, starting about 50-90 ms later. A point resolved before that is off
 // by the bar's height and can fall below the viewport, where input is silently dropped. Wait
-// until the height has held for 150 ms after changing, or 500 ms if it never changes. Polled
-// over CDP rather than in the page, because the attach often comes right before a navigation.
+// until the height has held for 150 ms after changing. If it never changes, the bar has
+// either already settled or is not coming - its slide starts by ~90 ms, so 220 ms of
+// stillness is proof enough (this branch used to wait 500 ms, a floor under the first
+// action on every fresh attach). Polled over CDP rather than in the page, because the
+// attach often comes right before a navigation.
 async function settleViewport(tabId) {
   const height = () => new Promise((resolve) => {
     chrome.debugger.sendCommand({ tabId }, "Page.getLayoutMetrics", {}, (m) => {
@@ -29,10 +32,10 @@ async function settleViewport(tabId) {
   let last = await height();
   let changedAt = 0;
   while (Date.now() - start < 1500) {
-    await new Promise(r => setTimeout(r, 30));
+    await new Promise(r => setTimeout(r, 20));
     const h = await height();
     if (h !== last) { last = h; changedAt = Date.now(); }
-    else if (changedAt ? Date.now() - changedAt >= 150 : Date.now() - start >= 500) return;
+    else if (changedAt ? Date.now() - changedAt >= 150 : Date.now() - start >= 220) return;
   }
 }
 
@@ -132,13 +135,29 @@ export async function nativeMove(tabId, x, y) {
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
 }
 
+// The pause between press and release. It used to be a hard-coded 40 ms -
+// a floor under every click before any transport cost - kept from an early
+// guess that pages needed the beat. They do not: a synthetic press/release
+// pair is a complete click at any spacing. Default 0; a user whose site
+// genuinely needs a held press can set pressHoldMs in local storage.
+let pressHoldMs = 0;
+export function setPressHoldMs(ms) {
+  pressHoldMs = typeof ms === "number" && ms > 0 ? Math.min(ms, 500) : 0;
+}
+try {
+  chrome.storage.local.get("pressHoldMs").then((d) => setPressHoldMs(d && d.pressHoldMs)).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.pressHoldMs) setPressHoldMs(changes.pressHoldMs.newValue);
+  });
+} catch (e) {}
+
 export async function nativeClick(tabId, x, y, button = "left", clickCount = 1) {
   const cx = Math.round(Number(x));
   const cy = Math.round(Number(y));
   const btnMask = button === "right" ? 2 : (button === "middle" ? 4 : 1);
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: cx, y: cy });
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: cx, y: cy, button, buttons: btnMask, clickCount });
-  await new Promise(r => setTimeout(r, 40));
+  if (pressHoldMs > 0) await new Promise(r => setTimeout(r, pressHoldMs));
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: cx, y: cy, button, buttons: 0, clickCount });
 }
 

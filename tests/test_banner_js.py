@@ -392,14 +392,16 @@ out.frame_below_pill = String(frameHost.style.cssText || "").includes("214748364
 const frame = frameHost._shadow.children.find((c) => c._classes.has("frame"));
 out.frame_mounted = Boolean(frame);
 const frameCss = frameHost._shadow.children.map((c) => c._text || "").join("\n");
-out.frame_gradient = frameCss.includes("linear-gradient") && frameCss.includes("eabframeflow");
-out.frame_reduced_motion = frameCss.includes("prefers-reduced-motion");
+out.frame_static_border = frameCss.includes("3px solid") && frameCss.includes("outline");
+out.frame_small_viewport = frameCss.includes("max-width:480px");
 out.frame_off_initially = !frame._classes.has("on");
 const wrap = host._shadow.children.find((c) => c._classes.has("wrap"));
 
-// A mutating action shows the pill + frame. workingUntil is a relic the worker
-// no longer sends; a stale one in the past must not hide a working pill.
-msgListener({ type: "BANNER", state: "working", agent: "Sigil", mutating: true, workingUntil: Date.now() + 100 });
+// A mutating action shows the pill; the frame follows the Control Lock, so
+// it appears only when the working message carries locked. workingUntil is
+// a relic the worker no longer sends; a stale one in the past must not hide
+// a working pill.
+msgListener({ type: "BANNER", state: "working", agent: "Sigil", mutating: true, locked: true, workingUntil: Date.now() + 100 });
 out.working_state = banner._state();
 out.frame_on_working = frame._classes.has("on");
 
@@ -413,7 +415,7 @@ out.min_display_then_hides = banner._state() === "hidden" && !frame._classes.has
 
 // Working again: no local timer may hide it, however long the stretch runs.
 // The old banner hid at max(workingUntil, shownAt + 800) - long past by now.
-msgListener({ type: "BANNER", state: "working", agent: "Sigil", mutating: true, workingUntil: Date.now() + 100 });
+msgListener({ type: "BANNER", state: "working", agent: "Sigil", mutating: true, locked: true, workingUntil: Date.now() + 100 });
 await sleep(1500);
 out.working_sticky = banner._state() === "working" && wrap._classes.has("on");
 out.frame_sticky = frame._classes.has("on");
@@ -424,7 +426,7 @@ out.paused_state = banner._state();
 out.frame_off_paused = !frame._classes.has("on") && wrap._classes.has("on");
 
 // Working again: frame returns, and capture hiding covers the frame host too.
-msgListener({ type: "BANNER", state: "working", agent: "Sigil" });
+msgListener({ type: "BANNER", state: "working", agent: "Sigil", locked: true });
 out.frame_back_on_resume = frame._classes.has("on");
 banner.hideForCapture();
 out.capture_hides_both = host.style.visibility === "hidden" && frameHost.style.visibility === "hidden";
@@ -655,7 +657,7 @@ const lastpoint = wrap.children.find((c) => c._classes.has("lastpoint"));
 const frameHost = documentElement.children.find((c) => c.id === "__eab_frame_host");
 const frame = frameHost._shadow.children.find((c) => c._classes.has("frame"));
 
-msgListener({ type: "BANNER", state: "working", agent: "Sigil", mutating: true, workingUntil: Date.now() + 60000 });
+msgListener({ type: "BANNER", state: "working", agent: "Sigil", mutating: true, locked: true, workingUntil: Date.now() + 60000 });
 out.frame_on_working = frame._classes.has("on");
 
 // Spotlight mode dims the presence frame to 40%.
@@ -717,7 +719,7 @@ def test_banner_sticky_working_and_frame(tmp_path):
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["frame_host_mounted"] and out["frame_mounted"]
     assert out["frame_host_passive"] and out["frame_below_pill"]
-    assert out["frame_gradient"] and out["frame_reduced_motion"]
+    assert out["frame_static_border"] and out["frame_small_viewport"]
     assert out["frame_off_initially"]
     assert out["working_state"] == "working" and out["frame_on_working"]
     assert out["min_display_holds"] and out["min_display_then_hides"]

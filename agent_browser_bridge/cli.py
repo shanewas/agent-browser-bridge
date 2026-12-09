@@ -3,8 +3,9 @@
 Agent Browser Bridge CLI.
 Allows the agent or user to drive Microsoft Edge directly via command line.
 """
+from __future__ import annotations
+
 import argparse
-import importlib.metadata
 import json
 import os
 import shutil
@@ -18,7 +19,14 @@ from pathlib import Path
 
 from . import __version__, config
 from .client import Edge, EdgeClient, send_cmd, ensure_bridge_running
-from .bridge import parse_version
+
+
+def _parse_version(v):
+    # The daemon module loads only where a version comparison runs
+    # (doctor, setup, update checks), not at CLI start.
+    from .bridge import parse_version
+
+    return parse_version(v)
 
 EDGE_STORE_URL = "https://microsoftedge.microsoft.com/addons/detail/agent-browser-bridge/dfkieodkfepoidihjapiggpjmfapanpd"
 MIN_EXTENSION_VERSION = config.MIN_EXTENSION_VERSION
@@ -218,12 +226,14 @@ RENAME_NOTICE = ("edge-agent-bridge is now agent-browser-bridge. The command is 
 
 def _rename_notice() -> str | None:
     """The upgrade hint, only while an edge-agent-bridge distribution (shim or older) is installed."""
+    import importlib.metadata
+
     try:
         dist = importlib.metadata.distribution("edge-agent-bridge")
     except importlib.metadata.PackageNotFoundError:
         return None
     old = getattr(dist, "version", "3.0.0")
-    if parse_version(old) < parse_version("3.0.0"):
+    if _parse_version(old) < _parse_version("3.0.0"):
         # pip install agent-browser-bridge next to 2.x leaves both; edge-bridge then still runs the old code.
         return (f"edge-agent-bridge {old} is still installed next to agent-browser-bridge; "
                 "run: pip install -U edge-agent-bridge (or pip uninstall edge-agent-bridge)")
@@ -267,6 +277,13 @@ def _handle_doctor(port: int, opt_json: bool) -> int:
             ext_detail += f" (another browser rejected: instance {rej})"
         add("extension", connected, ext_detail,
             "" if connected else "open Edge and check the popup shows Connected")
+        major = st.get("chromium_major")
+        if connected and major is not None:
+            fresh = major >= config.CHROMIUM_FLOOR_MAJOR
+            add("browser", fresh, f"Chromium {major}",
+                "" if fresh else "update the browser: this Chromium is older than the bridge's tested floor")
+        elif connected:
+            add("browser", True, "version not reported by this extension", "")
         ext_v, dae_v = st.get("extension_version"), st.get("daemon_version")
         if dae_v is not None and dae_v != __version__:
             add("versions", False, f"CLI {__version__} differs from daemon {dae_v}",
@@ -274,10 +291,10 @@ def _handle_doctor(port: int, opt_json: bool) -> int:
         elif ext_v is None:
             add("versions", False, "extension version unknown",
                 "open Edge and check the popup shows Connected")
-        elif parse_version(ext_v) < parse_version(MIN_EXTENSION_VERSION):
+        elif _parse_version(ext_v) < _parse_version(MIN_EXTENSION_VERSION):
             add("versions", False, f"extension {ext_v} predates the oldest supported {MIN_EXTENSION_VERSION}",
                 f"update from {EDGE_STORE_URL} or reload unpacked from {config.extension_dir()}")
-        elif dae_v is not None and parse_version(ext_v) > parse_version(dae_v):
+        elif dae_v is not None and _parse_version(ext_v) > _parse_version(dae_v):
             add("versions", True, f"daemon {dae_v}, extension {ext_v} (extension newer than daemon)", "")
         else:
             add("versions", True, f"daemon {dae_v}, extension {ext_v}", "")
@@ -1144,7 +1161,7 @@ def main(argv=None) -> int:
                 print(f"CLI {__version__}, daemon {dae_v}, extension {ext_v}")
                 if dae_v != __version__:
                     print("Fix: agent-bridge daemon restart")
-                elif ext_v != "none" and parse_version(ext_v) < parse_version(MIN_EXTENSION_VERSION):
+                elif ext_v != "none" and _parse_version(ext_v) < _parse_version(MIN_EXTENSION_VERSION):
                     print(f"Fix: update extension from {EDGE_STORE_URL} or reload unpacked from {config.extension_dir()}")
                 print(f"Daemon: running on 127.0.0.1:{port} (PID {res.get('pid', '?')})")
                 print(f"Extension: {res.get('extension_version', 'none')} ({'connected' if res.get('websocket_active') else 'disconnected'})")

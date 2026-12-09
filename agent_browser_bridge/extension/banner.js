@@ -156,10 +156,9 @@
   var frameShadow = frameHost.attachShadow({ mode: "closed" });
   var frameStyle = document.createElement("style");
   frameStyle.textContent = [
-    ".frame{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .25s ease-out;border:2px solid transparent;background:linear-gradient(120deg,rgba(99,102,241,.50),rgba(34,211,238,.40),rgba(167,139,250,.50),rgba(99,102,241,.50)) border-box;background-size:300% 300%;-webkit-mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0);mask-composite:exclude;animation:eabframeflow 6s ease-in-out infinite}",
+    ".frame{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .25s ease-out;border:3px solid rgba(124,108,240,.9);outline:2px solid rgba(15,15,25,.55);outline-offset:-5px;box-shadow:inset 0 0 0 5px rgba(255,255,255,.28)}",
     ".frame.on{opacity:1}",
-    "@keyframes eabframeflow{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}",
-    "@media (prefers-reduced-motion: reduce){.frame{animation:none}}"
+    "@media (max-width:480px){.frame{display:none}}"
   ].join("\n");
   frameShadow.appendChild(frameStyle);
   var frame = document.createElement("div");
@@ -167,8 +166,11 @@
   frameShadow.appendChild(frame);
 
   var frameDim = false; // spotlight mode owns the user's attention
+  var locked = false;   // Control Lock engaged (worker-sent, with "working")
   function syncFrame() {
-    var on = state === "working";
+    // The frame marks the lock, not mere activity: a working pill on a tab
+    // the lock skips (a sensitive site, the setting off) gets no frame.
+    var on = state === "working" && locked;
     frame.classList.toggle("on", on);
     frame.style.opacity = on && frameDim ? "0.4" : "";
   }
@@ -238,6 +240,7 @@
     wrap.classList.toggle("dot", Boolean(document.fullscreenElement));
     wrap.classList.add("on");
     syncFrame();
+    syncTip();
   }
 
   function currentText() {
@@ -270,8 +273,31 @@
     }
   }
 
+  var introUntil = 0;
+  function syncTip() {
+    // While the lock is on, the line under the pill carries the one fact the
+    // user needs when their scroll first does nothing: input is paused, and
+    // the pill is the way back. The first lock after the feature lands says
+    // it is new and where the off switch lives, once.
+    if (state === "working" && locked) {
+      tip.textContent = Date.now() < introUntil
+        ? "New: input locks while your agent works \u00b7 off switch is in the popup"
+        : "Your input is paused \u00b7 click to take control";
+      tip.classList.add("on");
+    } else if (state !== "working") {
+      tip.classList.remove("on");
+    }
+  }
+
   function show(nextState, msg) {
     if (msg && msg.agent) agentName = msg.agent;
+    if (nextState === "working") {
+      locked = Boolean(msg && msg.locked);
+      if (msg && msg.lockIntro) {
+        introUntil = Date.now() + 6000;
+        setTimeout(syncTip, 6100);
+      }
+    }
     // Every working push carries the current label or nothing, so an
     // absent one on a working message is a clear, not a stale keep.
     if (nextState === "working") doing = (msg && msg.doing) || null;
@@ -295,7 +321,7 @@
     if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
     render();
     syncTitle();
-    if (state === "working" && msg && msg.teachTooltip) {
+    if (state === "working" && msg && msg.teachTooltip && !locked) {
       showTip();
       setTimeout(function () { tip.classList.remove("on"); }, 2500);
     }
@@ -436,7 +462,7 @@
   });
   pill.addEventListener("mouseleave", function () {
     if (tooltipTimer) { clearTimeout(tooltipTimer); tooltipTimer = null; }
-    hideTipSoon();
+    if (!locked) hideTipSoon();
   });
 
   pill.addEventListener("click", function (e) {
@@ -461,6 +487,9 @@
   function onUserInput(e) {
     if (!e.isTrusted) return;
     if (state === "hidden") return;
+    // Control Lock: while the tab is locked, the lock filters keystrokes and
+    // they are not a takeover signal - only a press takes control.
+    if (e.type === "keydown" && locked) return;
     // Spotlight exemption: a press inside the highlighted rect, or typing
     // into the highlighted element, is the user doing what the agent pointed
     // at - not a takeover. The signal stays boolean; no coordinates leave

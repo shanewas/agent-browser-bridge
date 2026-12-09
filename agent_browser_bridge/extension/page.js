@@ -902,6 +902,39 @@ export function pageAwaitStill(quiet, max) {
   });
 }
 
+// The page's mutation state (see page-lib): the worker's snapshot cache
+// compares it to skip re-walking an unchanged page.
+export function pageMutationState() {
+  const L = window.__eabLib;
+  if (!L) return { code: "lib_missing" };
+  return L.mutationState();
+}
+
+// Resolve-wait primitive: resolves true at the first DOM mutation, false at
+// the cap. The worker's target resolver waits on this instead of polling the
+// page every 100 ms, so a target that appears by mutation is found at once
+// and a static page costs one round trip per wait instead of ten per second.
+export function pageAwaitMutation(max) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (mutated) => {
+      if (settled) return;
+      settled = true;
+      try { observer.disconnect(); } catch (e) {}
+      clearTimeout(cap);
+      resolve(mutated);
+    };
+    const cap = setTimeout(() => done(false), Math.max(0, Number(max) || 0));
+    let observer;
+    try {
+      observer = new MutationObserver(() => done(true));
+      observer.observe(document.documentElement || document, { childList: true, subtree: true, attributes: true });
+    } catch (e) {
+      done(false);
+    }
+  });
+}
+
 export function pageCoverCheck(cx, cy) {
   let top = null;
   try { top = document.elementFromPoint(cx, cy); } catch (e) {}

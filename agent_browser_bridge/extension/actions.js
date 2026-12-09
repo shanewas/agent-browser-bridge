@@ -125,6 +125,63 @@ export async function execInTab(tabId, func, args = [], world = "ISOLATED", fram
 
 const snapshotTab = (tabId, mode, withFrames, maxNodes) => framesSnapshotTab(tabId, mode, withFrames, maxNodes, execInTab);
 
+// Snapshot cache: re-serving an unchanged page's snapshot skips the DOM
+// walk, the single most expensive read the bridge does. The version is the
+// page's own mutation state (page-lib), checked per frame as part of the
+// snapshot call itself, and any doubt - a frame gone, a state mismatch, an
+// entry past its lifetime - falls back to a fresh walk, so a ref action
+// never acts on a page that moved. Two limits keep the cache honest: it
+// holds full page text, so sensitive tabs are never cached, and an entry
+// lives at most SNAPSHOT_CACHE_TTL_MS however quiet the page stays.
+const SNAPSHOT_CACHE_TTL_MS = 30000;
+const SNAPSHOT_CACHE_MIN_CHARS = 2000;
+const snapshotCache = new Map(); // key -> {result, states, at}
+
+async function frameMutationStates(tabId, withFrames) {
+  const states = new Map();
+  const top = await execInTab(tabId, page.pageMutationState, []);
+  if (!top || !top.docId) return null;
+  states.set(0, `${top.docId}:${top.gen}`);
+  if (withFrames) {
+    const ids = await probeSubframeIds(tabId);
+    for (const fid of ids) {
+      const s = await execInTab(tabId, page.pageMutationState, [], "ISOLATED", fid).catch(() => null);
+      if (!s || !s.docId) return null;
+      states.set(fid, `${s.docId}:${s.gen}`);
+    }
+  }
+  return states;
+}
+
+function mutationStatesEqual(a, b) {
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [k, v] of a) if (b.get(k) !== v) return false;
+  return true;
+}
+
+async function snapshotTabCached(tabId, mode, withFrames, maxNodes) {
+  const key = `${tabId}|${mode}|${withFrames}|${maxNodes || 0}`;
+  let cacheable = true;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    const settings = await spotlightSettings();
+    if (tab && isSensitiveOrigin(tab.url, settings.allowlist)) cacheable = false;
+  } catch (e) {}
+  const entry = cacheable ? snapshotCache.get(key) : null;
+  if (entry && Date.now() - entry.at <= SNAPSHOT_CACHE_TTL_MS) {
+    const now = await frameMutationStates(tabId, withFrames);
+    if (mutationStatesEqual(now, entry.states)) return entry.result;
+  }
+  const result = await snapshotTab(tabId, mode, withFrames, maxNodes);
+  if (cacheable && result && result.success && typeof result.text === "string" && result.text.length >= SNAPSHOT_CACHE_MIN_CHARS) {
+    const states = await frameMutationStates(tabId, withFrames);
+    if (states) snapshotCache.set(key, { result, states, at: Date.now() });
+  } else if (cacheable) {
+    snapshotCache.delete(key);
+  }
+  return result;
+}
+
 async function resolveTargetWithWait(tabId, target, timeoutMs = 5000, opts = {}) {
   if (typeof target === "object" && target !== null && target.x !== undefined && target.y !== undefined) {
     return { found: true, x: Number(target.x), y: Number(target.y) };
@@ -139,13 +196,19 @@ async function resolveTargetWithWait(tabId, target, timeoutMs = 5000, opts = {})
   }
   const start = Date.now();
   let last = null;
-  while (Date.now() - start < timeoutMs) {
+  while (true) {
     last = await execInTab(tabId, page.pageResolve, [target, resolveOpts], "ISOLATED", frameId);
     if (last && last.found) {
       return last;
     }
     if (last && last.code === "bad_selector") return last;
-    await new Promise(r => setTimeout(r, 100));
+    const remaining = timeoutMs - (Date.now() - start);
+    if (remaining <= 0) break;
+    // Wait inside the page for the next mutation instead of polling from
+    // here: an appearing target wakes the wait at once, and a static page
+    // costs one round trip per second, not ten. The 1 s cap keeps a page
+    // whose mutations the observer cannot see re-checked on a slow beat.
+    await execInTab(tabId, page.pageAwaitMutation, [Math.min(remaining, 1000)], "ISOLATED", frameId).catch(() => {});
   }
   return { found: false, code: (last && last.code) || "target_not_found", error: (last && last.error) || `Target not found within ${timeoutMs}ms: "${target}"` };
 }
@@ -1695,7 +1758,7 @@ export async function execute(cmd) {
 
       case "snapshot": {
         await attach(tabId);
-        const snap = await snapshotTab(tabId, p.mode || "interactive", p.frames !== false, p.maxNodes);
+        const snap = await snapshotTabCached(tabId, p.mode || "interactive", p.frames !== false, p.maxNodes);
         if (!snap.success) return snap;
         return { success: true, text: snap.text, refs: snap.refs, url: snap.url, title: snap.title,
                  truncated: (snap.truncated || 0) > 0, total: snap.total || 0 };

@@ -1,6 +1,7 @@
 // Agent Browser Bridge - service worker transport.
 // One WebSocket to the local daemon; hello on open, pong on ping, commands go to dispatch().
 import { dispatch, setActivityHook, setPauseGate, spotlightEvent, spotlightTakeover, spotlightSessionEnd, spotlightSettingsChanged, spotlightTabClosed, spotlightNavigation, spotlightModeOf } from "./actions.js";
+import { createLockState, lockActivityStart, lockActivityEnd, lockTakeover, lockResume, lockSessionReset, lockTick, lockAppliesToUrl, LOCK_HEARTBEAT_MS } from "./lock_lib.js";
 
 const WS_URL = "ws://127.0.0.1:18999/ws";
 const MAX_BACKOFF_MS = 5000;
@@ -94,7 +95,7 @@ async function connectWebSocket(force = false) {
         clearTimeout(helloTimer);
         helloTimer = null;
       }
-      const hello = { version: chrome.runtime.getManifest().version, id: chrome.runtime.id };
+      const hello = { version: chrome.runtime.getManifest().version, id: chrome.runtime.id, ua: navigator.userAgent };
       const token = await pairToken();
       if (token) {
         let proof = null;
@@ -111,6 +112,9 @@ async function connectWebSocket(force = false) {
       const inst = await getOrCreateInstanceId();
       if (inst) hello.instance = inst;
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ hello }));
+      // A fresh daemon session clears any forced-release bar from the last one.
+      for (const lk of lockTabs.values()) lockSessionReset(lk);
+      for (const tabId of lockTabs.keys()) syncLock(tabId, true);
       sendPauseSnapshot();
       log("Connected to bridge daemon");
     };
@@ -193,6 +197,12 @@ async function connectWebSocket(force = false) {
       // The daemon session ended: no highlight may outlive it, and neither
       // may the pill's retained label or a dimmed frame from that session.
       try { spotlightSessionEnd(); } catch (e) {}
+      // Nor may a Control Lock: release every tab's filter now rather than
+      // waiting for the content scripts' dead-man timers to notice.
+      for (const [tabId, lk] of lockTabs) {
+        if (lk.state === "locked") { lk.state = "unlocked"; lk.lockedSince = 0; }
+        syncLock(tabId, true);
+      }
       try {
         chrome.tabs.query({}).then((tabs) => {
           for (const t of tabs || []) {
@@ -312,6 +322,68 @@ const pausedReady = Promise.all([
 pausedReady.then(() => sendPauseSnapshot());
 const workingTabs = new Map(); // tabId -> {agent, verb, inflight, lastActivity, readTimer, detailTimer, shown}
 const pendingControl = new Map(); // control id -> {frame, timer, tries}
+
+// ---------------------------------------------------------------------------
+// Control Lock: while the agent works on a tab, the page's own scroll and
+// keyboard are filtered in the content scripts so the user cannot knock the
+// page around mid-task (San, 2026-12-09; spec in the repo's design notes).
+// The state machine is lock_lib.js; this worker owns the per-tab instances,
+// derives them from the same activity stream as the pill, and pushes
+// LOCK_STATE to every frame. Content scripts hold the filters and release
+// themselves if LOCK_STATE stops arriving (dead-man), so a dead worker can
+// never leave a tab locked.
+// ---------------------------------------------------------------------------
+const lockTabs = new Map(); // tabId -> lock_lib state
+const lockableTabs = new Map(); // tabId -> bool (URL checked against the sensitive list)
+const lockSent = new Map(); // tabId -> last LOCK_STATE signature sent
+let lockEnabled = true;
+let lockIntroSeen = true; // until storage says otherwise, show no intro
+chrome.storage.local.get(["lockEnabled", "lockIntroSeen"]).then((d) => {
+  lockEnabled = !(d && d.lockEnabled === false);
+  lockIntroSeen = Boolean(d && d.lockIntroSeen);
+}).catch(() => {});
+
+function consumeLockIntro() {
+  if (lockIntroSeen) return false;
+  lockIntroSeen = true;
+  try { chrome.storage.local.set({ lockIntroSeen: true }); } catch (e) {}
+  return true;
+}
+
+function lockFor(tabId) {
+  let lk = lockTabs.get(tabId);
+  if (!lk) { lk = createLockState(); lockTabs.set(tabId, lk); }
+  return lk;
+}
+
+function refreshLockable(tabId) {
+  chrome.tabs.get(tabId).then((tab) => {
+    const ok = Boolean(tab && lockAppliesToUrl(tab.url || ""));
+    if (lockableTabs.get(tabId) !== ok) { lockableTabs.set(tabId, ok); syncLock(tabId, true); }
+  }).catch(() => {});
+}
+
+// Push the tab's current lock state to its frames. Sends on change; the
+// heartbeat below re-sends unchanged states so the content scripts' dead-man
+// timers keep proving this worker is alive.
+function syncLock(tabId, force = false) {
+  const lk = lockTabs.get(tabId);
+  const locked = Boolean(lockEnabled && lk && lk.state === "locked" && lockableTabs.get(tabId));
+  const inflight = Boolean(lk && lk.inflight > 0);
+  const sig = `${locked}|${inflight}`;
+  if (!force && lockSent.get(tabId) === sig) return;
+  lockSent.set(tabId, sig);
+  try {
+    const p = chrome.tabs.sendMessage(tabId, { type: "LOCK_STATE", locked, inflight });
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+}
+
+setInterval(() => {
+  for (const [tabId, lk] of lockTabs) {
+    if (lk.state === "locked") syncLock(tabId, true);
+  }
+}, LOCK_HEARTBEAT_MS);
 let controlSeq = 0;
 let bannerTookOver = false;
 let desktopPaused = false;
@@ -345,6 +417,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
         }
       }).catch(() => {});
     } catch (e) {}
+  }
+  if (changes.lockEnabled) {
+    lockEnabled = changes.lockEnabled.newValue !== false;
+    for (const tabId of lockTabs.keys()) syncLock(tabId, true);
   }
   if (!changes.tabTitleEnabled) return;
   tabTitleEnabled = changes.tabTitleEnabled.newValue !== false;
@@ -396,10 +472,13 @@ function iconFor(tabId) {
 function pushWorking(tabId) {
   const w = workingTabs.get(tabId);
   if (!w || pausedTabs.has(tabId) || hiddenBannerTabs.has(tabId)) return;
+  const lk = lockTabs.get(tabId);
   bannerSend(tabId, {
     state: "working", agent: w.agent || undefined, verb: w.detail ? (w.verb || undefined) : undefined,
     doing: w.doing || undefined, tabTitle: tabTitleEnabled,
     mutating: w.mutating, teachTooltip: !bannerTookOver,
+    locked: Boolean(lk && lk.state === "locked"),
+    lockIntro: consumeLockIntro(),
   });
   iconFor(tabId);
 }
@@ -434,6 +513,13 @@ function bannerActivity(tabId, action, phase, agent, doing) {
     w.verb = VERB_FOR[action] || w.verb;
     w.inflight += 1;
     w.lastActivity = Date.now();
+    if (!BANNER_METADATA.has(action)) {
+      const wasLocked = lockFor(tabId).state === "locked";
+      lockActivityStart(lockFor(tabId), w.lastActivity);
+      if (!lockableTabs.has(tabId)) refreshLockable(tabId);
+      syncLock(tabId);
+      if (!wasLocked && lockFor(tabId).state === "locked" && w.shown) pushWorking(tabId);
+    }
     const mutating = !BANNER_METADATA.has(action) && !BANNER_READONLY.has(action);
     if (mutating) {
       w.mutating = true;
@@ -454,6 +540,7 @@ function bannerActivity(tabId, action, phase, agent, doing) {
   if (!w) return;
   w.inflight = Math.max(0, w.inflight - 1);
   w.lastActivity = Date.now();
+  if (!BANNER_METADATA.has(action)) { lockActivityEnd(lockFor(tabId), w.lastActivity); syncLock(tabId); }
   syncSpotlightFrame(tabId);
   if (w.inflight > 0) return;
   if (w.readTimer) { clearTimeout(w.readTimer); w.readTimer = null; }
@@ -466,6 +553,14 @@ const WORKING_IDLE_MS = 10000;
 
 function sweepWorkingTabs() {
   const now = Date.now();
+  for (const [tabId, lk] of lockTabs) {
+    const released = lockTick(lk, now);
+    if (released) {
+      syncLock(tabId, true);
+      const w = workingTabs.get(tabId);
+      if (w && w.shown && !pausedTabs.has(tabId)) pushWorking(tabId);
+    }
+  }
   for (const [tabId, w] of workingTabs) {
     if (w.inflight > 0 || now - w.lastActivity < WORKING_IDLE_MS) continue;
     workingTabs.delete(tabId);
@@ -520,6 +615,7 @@ async function setPaused(tabId, paused, sendToDaemon = true, source = "takeover"
   await pausedReady;
   if (paused) pausedTabs.add(tabId); else pausedTabs.delete(tabId);
   persistPaused();
+  { const lk = lockFor(tabId); if (paused) lockTakeover(lk); else lockResume(lk); syncLock(tabId, true); }
   if (paused) {
     bannerTookOver = true;
     try { chrome.storage.local.set({ bannerTookOver: true }); } catch (e) {}
@@ -540,6 +636,7 @@ async function setPaused(tabId, paused, sendToDaemon = true, source = "takeover"
 function applyDaemonPauseState(tabId, paused) {
   if (paused) pausedTabs.add(tabId); else pausedTabs.delete(tabId);
   persistPaused();
+  { const lk = lockFor(tabId); if (paused) lockTakeover(lk); else lockResume(lk); syncLock(tabId, true); }
   bannerSend(tabId, paused ? { state: "paused", agent: (workingTabs.get(tabId) || {}).agent, tabTitle: tabTitleEnabled } : { state: "hidden" });
   if (paused) {
     spotlightTakeover(tabId, "takeover").then((label) => {
@@ -605,6 +702,19 @@ function handleBannerMessage(msg, sender, sendResponse) {
       sendResponse({ ok: true });
       return true;
     }
+    case "LOCK_QUERY":
+      // A (re)loaded page asks for its lock state; answer with a fresh push.
+      if (tabId !== null) { if (!lockableTabs.has(tabId)) refreshLockable(tabId); syncLock(tabId, true); }
+      sendResponse({ ok: true });
+      return true;
+    case "LOCK_TAKEOVER":
+      // A trusted press inside a locked tab, possibly mid-command (a batch is
+      // one long command, where USER_INPUT's in-flight guard would swallow
+      // it): the press takes control; the in-flight action completes and the
+      // pause gate stops the rest.
+      if (tabId !== null && !pausedTabs.has(tabId)) setPaused(tabId, true);
+      sendResponse({ ok: true });
+      return true;
     case "BANNER_HIDE_SESSION":
       if (tabId !== null) { hiddenBannerTabs.add(tabId); persistPaused(); }
       sendResponse({ ok: true });
@@ -668,6 +778,9 @@ chrome.commands.onCommand.addListener((command) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   workingTabs.delete(tabId);
+  lockTabs.delete(tabId);
+  lockableTabs.delete(tabId);
+  lockSent.delete(tabId);
   spotlightTabClosed(tabId);
   if (hiddenBannerTabs.delete(tabId)) persistPaused();
   // A paused entry for a closed tab is evicted daemon-side on tab_not_found;
@@ -678,6 +791,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // status:"loading" signal is a real navigation; SPA history changes keep
 // the same document (and the same content script) and do not fire it.
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (typeof changeInfo.url === "string") refreshLockable(tabId);
   if (changeInfo.status !== "loading") return;
   spotlightNavigation(tabId);
   bannerSend(tabId, { state: "lastpoint_clear" });
