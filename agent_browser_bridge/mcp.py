@@ -673,7 +673,9 @@ def handle(msg: dict, edge: Edge) -> dict | None:
                     "If a call returns code user_takeover, the user has paused you from "
                     "their browser. Do not retry or work around it: tell the user, and "
                     "wait until they resume you from the pill, the popup, or the shortcut. "
-                    "Poll edge_status if you need to know when the pause clears."
+                    "Poll edge_status if you need to know when the pause clears. "
+                    "Speed: every call pays a full round trip, so group predictable "
+                    "sequences into one edge_batch call instead of one call per action."
                 ),
             },
         }

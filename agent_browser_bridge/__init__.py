@@ -6,7 +6,7 @@ browser sessions, CDP hardware events, and WebSockets, plus the Windows desktop
 """
 import importlib as _importlib
 
-__version__ = "4.5.1"
+__version__ = "4.6.0"
 
 # Public names load lazily (PEP 562): importing the package used to pull in
 # the client and the daemon server eagerly, which put ~80 ms under every

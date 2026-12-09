@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 4.6.0
+
+Control Lock: while the agent works on a tab, your own scroll and keyboard stop moving that page, and the action path loses its fixed delays.
+
+- New: Control Lock. While the agent is working on a tab, the page filters your wheel, touch scroll and keystrokes, so a stray scroll or key cannot knock the page around mid-task. It engages while actions flow and releases 3 seconds after the last one. A thin border marks a locked tab and the pill states that input is paused. Clicking the page is never filtered: a click takes control back at once, as do the pill and Alt+Shift+B. Typing is not a takeover signal. No lock can hold a tab longer than 30 seconds, and a lock releases itself if the extension's worker stops answering, so a tab can never be left locked. Banking, payment, password-manager and webmail tabs are never locked. Turn it off in the popup ("Lock my input while the agent works").
+- Faster clicks: the hard-coded 40 ms press-and-hold inside every click is gone (a `pressHoldMs` setting restores a hold for a site that needs one), and a fresh debugger attach settles in about 220 ms instead of 500 ms.
+- Faster resolves: the target resolver waits inside the page for the next DOM change instead of polling every 100 ms, and an unchanged page's snapshot is re-served from a version-checked cache instead of a full re-walk. Sensitive tabs are never cached.
+- Faster starts: the client no longer probes the daemon before every send (liveness is cached for 5 seconds and re-checked on failure), and the package and CLI load lazily, so a cold `agent-bridge` call reaches the daemon sooner.
+- `agent-bridge doctor` reports the connected browser's Chromium version and flags one older than the bridge's tested floor. The daemon's `/status` now carries per-action timing averages, measured at dispatch.
+
 ## 4.5.1
 
 Agent-facing documentation only: no behavior change.
