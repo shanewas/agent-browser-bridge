@@ -487,6 +487,9 @@
   function onUserInput(e) {
     if (!e.isTrusted) return;
     if (state === "hidden") return;
+    // Control Lock: while the tab is locked, the lock filters keystrokes and
+    // they are not a takeover signal - only a press takes control.
+    if (e.type === "keydown" && locked) return;
     // Spotlight exemption: a press inside the highlighted rect, or typing
     // into the highlighted element, is the user doing what the agent pointed
     // at - not a takeover. The signal stays boolean; no coordinates leave
