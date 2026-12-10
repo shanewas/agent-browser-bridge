@@ -19,7 +19,7 @@ def test_shim_metadata():
 
 def test_new_dist_owns_only_new_paths():
     p = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert list(p["project"]["scripts"]) == ["agent-bridge"]
+    assert list(p["project"]["scripts"]) == ["agent-bridge", "agent-browser-bridge"]
     assert p["tool"]["setuptools"]["packages"]["find"]["include"] == ["agent_browser_bridge*"]
     assert not (ROOT / "edge_agent_bridge").exists()
 
