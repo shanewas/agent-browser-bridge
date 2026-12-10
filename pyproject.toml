@@ -47,6 +47,7 @@ Funding = "https://github.com/sponsors/shanewas"
 
 [project.scripts]
 agent-bridge = "agent_browser_bridge.cli:main"
+agent-browser-bridge = "agent_browser_bridge.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
