@@ -1,5 +1,7 @@
 # Agent Browser Bridge
 
+<!-- mcp-name: io.github.shanewas/agent-browser-bridge -->
+
 [![PyPI - Version](https://img.shields.io/pypi/v/agent-browser-bridge?color=0078D4&logo=pypi&logoColor=white&label=PyPI)](https://pypi.org/project/agent-browser-bridge/)
 [![Edge Add-ons](https://img.shields.io/badge/Edge%20Add--ons-store-0078D4?logo=microsoftedge&logoColor=white)](https://microsoftedge.microsoft.com/addons/detail/agent-browser-bridge/dfkieodkfepoidihjapiggpjmfapanpd)
 [![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-store-4285F4?logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store)](https://chromewebstore.google.com/detail/lknjdleggnheadkkjfngphdbcglalmmg)
@@ -56,7 +58,7 @@ You watch the work in the tab itself. A small pill at the top of the page names 
 
 ## Three ways to drive it
 
-**Ask your AI tool.** After `agent-bridge setup`, the tools are simply there in your AI client, and you ask in plain words ("book the usual train for Friday"). The full tool list is in the API reference at the bottom.
+**Ask your AI tool.** After `agent-bridge setup`, the tools are simply there in your AI client, and you ask in plain words ("book the usual train for Friday"). The full tool list is in the Tools section at the bottom.
 
 **Command line.** The same actions, from a terminal:
 
@@ -124,7 +126,7 @@ MIT. See [LICENSE](LICENSE).
 
 ---
 
-## API reference
+## Tools
 
 The MCP server exposes 55 tools. Browser tools carry the `edge_` prefix; desktop tools carry the `desktop_` prefix and are Windows only. The command line covers the same ground: run `agent-bridge <command> --help` for any command, and `--json` on any call prints the raw result and sets the exit code (0 success, 1 the action failed, 2 the daemon is unreachable, 3 a usage error).
 

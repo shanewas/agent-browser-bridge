@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 4.7.0
+
+Listing release for the Official MCP Registry: no behavior change.
+
+- New console script: `agent-browser-bridge`, the same CLI as `agent-bridge` under the package's full name, so registry clients can launch the MCP server with `uvx agent-browser-bridge mcp`. `agent-bridge` is unchanged.
+- The README carries the registry's `mcp-name` ownership marker, and the tool list now sits under a Tools heading.
+
 ## 4.6.0
 
 Control Lock: while the agent works on a tab, your own scroll and keyboard stop moving that page, and the action path loses its fixed delays.
