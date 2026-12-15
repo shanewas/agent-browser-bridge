@@ -129,6 +129,13 @@
       <button id="diagBtn">Copy diagnostics</button>
     </div>
     <div id="actionMsg" class="muted" style="margin-top: 5px;"></div>
+    <div id="daemonStartHint" style="display: none; margin-top: 8px;">
+      <div class="muted" style="margin-bottom: 4px;">Run it in any terminal, unelevated:</div>
+      <div class="qs">
+        <div class="mono">agent-bridge daemon start</div>
+        <button id="daemonStartCopy">Copy</button>
+      </div>
+    </div>
   </div>
 
   <div id="outdated" class="warn">The daemon needs a newer extension. Update it from the <a href="https://microsoftedge.microsoft.com/addons/detail/agent-browser-bridge/dfkieodkfepoidihjapiggpjmfapanpd" target="_blank">Edge Add-ons store</a>, or reload the unpacked extension.</div>
@@ -156,6 +163,8 @@
     <div class="btn-row" style="display: none;" id="forceClearRow">
       <button id="forceClearBtn">Force-clear all pauses</button>
     </div>
+    <div class="switch-row"><span class="grow">Human input on this tab</span><input type="checkbox" class="switch" id="humanToggle"></div>
+    <div class="muted">The agent's clicks, typing and scrolls on this tab move at a human pace and shape. Off, they run at full speed.</div>
   </div>
 
   <div class="card">
