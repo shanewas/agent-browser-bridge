@@ -946,12 +946,14 @@ def main(argv=None) -> int:
         p_act.add_argument("--y", type=float, default=None)
         p_act.add_argument("--button", default="left")
         p_act.add_argument("--ref", default=None)
+        p_act.add_argument("--human", action="store_true", help="Human Input Mode for this command: human pace and path shape")
 
     # drag
     p_drag = add_cmd("drag", help="Drag from one target to another")
     p_drag.add_argument("from_target")
     p_drag.add_argument("to_target")
     p_drag.add_argument("--steps", type=int, default=10)
+    p_drag.add_argument("--human", action="store_true", help="Human Input Mode for this command: human pace and path shape")
 
     # fill
     p_fill = add_cmd("fill", help="Fill input or textarea")
@@ -966,10 +968,12 @@ def main(argv=None) -> int:
     p_type.add_argument("--delay", type=int, default=20)
     p_type.add_argument("--ref", default=None)
     p_type.add_argument("--target", default=None)
+    p_type.add_argument("--human", action="store_true", help="Human Input Mode for this command: human typing cadence")
 
     # key
     p_key = add_cmd("key", help="Send keyboard key (e.g. Enter, Tab, Ctrl+A)")
     p_key.add_argument("key")
+    p_key.add_argument("--human", action="store_true", help="Human Input Mode for this command: hold the key for a human beat")
 
     # check-radio
     p_chk = add_cmd("check-radio", help="Check a radio button or checkbox")
@@ -996,6 +1000,7 @@ def main(argv=None) -> int:
     p_scroll.add_argument("--y", type=float, default=None)
     p_scroll.add_argument("--ref", default=None)
     p_scroll.add_argument("--target", default=None)
+    p_scroll.add_argument("--human", action="store_true", help="Human Input Mode for this command: eased wheel ticks")
 
     # wait
     p_wait = add_cmd("wait", help="Wait for condition")
@@ -1314,10 +1319,14 @@ def main(argv=None) -> int:
             params["y"] = args.y
         if hasattr(args, "button"):
             params["button"] = args.button
+        if getattr(args, "human", False):
+            params["humanize"] = True
     elif action == "drag":
         params["from"] = args.from_target
         params["to"] = args.to_target
         params["steps"] = args.steps
+        if args.human:
+            params["humanize"] = True
     elif action == "fill":
         params["target"] = args.target
         params["text"] = args.text
@@ -1326,12 +1335,16 @@ def main(argv=None) -> int:
     elif action == "type":
         params["text"] = args.text
         params["delay"] = args.delay
+        if args.human:
+            params["humanize"] = True
         if args.ref:
             params["ref"] = args.ref
         elif args.target:
             params["target"] = args.target
     elif action == "key":
         params["key"] = args.key
+        if args.human:
+            params["humanize"] = True
     elif action == "check-radio":
         action = "check_radio"
         if args.ref:
@@ -1355,6 +1368,8 @@ def main(argv=None) -> int:
             params["x"] = args.x
         if args.y is not None:
             params["y"] = args.y
+        if args.human:
+            params["humanize"] = True
         if args.ref:
             params["ref"] = args.ref
         elif args.target:

@@ -56,6 +56,9 @@ async function updateUI() {
   const extVersion = chrome.runtime.getManifest().version;
   setText("extVer", `extension ${extVersion}`);
   setText("versions", st ? `daemon ${st.daemon_version || "?"}` : "daemon not running");
+  // No /status answer at all means the daemon itself is down: show the
+  // exact start command instead of leaving the user to guess it.
+  show("daemonStartHint", !st);
   show("outdated", Boolean(st && st.extension_outdated));
   show("pairing", Boolean(st && st.pairing_required));
   if (chrome.extension && typeof chrome.extension.isAllowedFileSchemeAccess === "function") {
@@ -220,6 +223,38 @@ if (qsCopyBtn) {
     setTimeout(() => setText("actionMsg", ""), 2000);
   });
 }
+
+const daemonStartCopyBtn = document.getElementById("daemonStartCopy");
+if (daemonStartCopyBtn) {
+  daemonStartCopyBtn.addEventListener("click", async () => {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText("agent-bridge daemon start");
+      copied = true;
+    } catch (e) {}
+    setText("actionMsg", copied ? "Start command copied." : "Copy failed.");
+    setTimeout(() => setText("actionMsg", ""), 2000);
+  });
+}
+
+// Human Input Mode: a per-tab toggle, held by the worker (cdp.js) rather
+// than storage, because it describes this tab in this browser session.
+const humanToggleEl = document.getElementById("humanToggle");
+let humanState = { tabId: null, human: false };
+async function refreshHuman() {
+  try {
+    const st = await chrome.runtime.sendMessage({ type: "HUMAN_STATE_QUERY" });
+    if (st && st.ok) humanState = st;
+  } catch (e) {}
+  if (humanToggleEl) humanToggleEl.checked = Boolean(humanState.human);
+}
+if (humanToggleEl) {
+  humanToggleEl.addEventListener("change", async () => {
+    try { await chrome.runtime.sendMessage({ type: "HUMAN_SET", tabId: humanState.tabId, human: humanToggleEl.checked }); } catch (e) {}
+    refreshHuman();
+  });
+}
+refreshHuman();
 
 const spotlightEls = {
   toggle: document.getElementById("spotlightToggle"),

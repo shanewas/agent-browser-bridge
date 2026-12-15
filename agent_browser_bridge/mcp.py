@@ -18,6 +18,13 @@ COMMON_TOOL_PROPERTIES = {
     "fallback": {"type": "boolean", "description": "Enable ref→text→scan→coords fallback ladder. Default true."},
 }
 
+# Human Input Mode override for the input tools: true dispatches this one
+# action with human pace and shape, false forces full speed, omitted uses
+# the tab's popup toggle.
+HUMANIZE_PROPERTY = {
+    "humanize": {"type": "boolean", "description": "Human Input Mode for this one action: human pace and path shape. Overrides the tab's popup toggle; omit to use the toggle."},
+}
+
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "edge_status",
@@ -121,6 +128,7 @@ TOOLS: list[dict[str, Any]] = [
                 "x": {"type": "number", "description": "X coordinate in viewport pixels."},
                 "y": {"type": "number", "description": "Y coordinate in viewport pixels."},
                 "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left", "description": "Mouse button to press: 'left' (default), 'right', or 'middle'. Prefer edge_rightclick for context menus."},
+                **HUMANIZE_PROPERTY,
                 **COMMON_TOOL_PROPERTIES,
             },
         },
@@ -137,6 +145,7 @@ TOOLS: list[dict[str, Any]] = [
                 "text": {"type": "string", "description": "Visible element text."},
                 "x": {"type": "number", "description": "X coordinate in viewport pixels."},
                 "y": {"type": "number", "description": "Y coordinate in viewport pixels."},
+                **HUMANIZE_PROPERTY,
                 **COMMON_TOOL_PROPERTIES,
             },
         },
@@ -153,6 +162,7 @@ TOOLS: list[dict[str, Any]] = [
                 "text": {"type": "string", "description": "Visible element text."},
                 "x": {"type": "number", "description": "X coordinate in viewport pixels."},
                 "y": {"type": "number", "description": "Y coordinate in viewport pixels."},
+                **HUMANIZE_PROPERTY,
                 **COMMON_TOOL_PROPERTIES,
             },
         },
@@ -169,6 +179,7 @@ TOOLS: list[dict[str, Any]] = [
                 "text": {"type": "string", "description": "Visible element text."},
                 "x": {"type": "number", "description": "X coordinate in viewport pixels."},
                 "y": {"type": "number", "description": "Y coordinate in viewport pixels."},
+                **HUMANIZE_PROPERTY,
                 **COMMON_TOOL_PROPERTIES,
             },
         },
@@ -182,6 +193,7 @@ TOOLS: list[dict[str, Any]] = [
                 "from": {"description": "Source target or {x, y} coordinate."},
                 "to": {"description": "Destination target or {x, y} coordinate."},
                 "steps": {"type": "integer", "default": 10, "description": "Intermediate pointer steps between press and release; more steps move more smoothly. Default 10."},
+                **HUMANIZE_PROPERTY,
                 **COMMON_TOOL_PROPERTIES,
             },
             "required": ["from", "to"],
@@ -213,6 +225,7 @@ TOOLS: list[dict[str, Any]] = [
                 "delay": {"type": "integer", "description": "Delay between keystrokes in ms. Default 20.", "default": 20},
                 "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1') of the element to type into."},
                 "target": {"type": "string", "description": "Target text, CSS selector, or ref of the element to type into."},
+                **HUMANIZE_PROPERTY,
                 **COMMON_TOOL_PROPERTIES,
             },
             "required": ["text"],
@@ -225,6 +238,7 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "key": {"type": "string", "description": "Key identifier or combination."},
+                **HUMANIZE_PROPERTY,
                 **COMMON_TOOL_PROPERTIES,
             },
             "required": ["key"],
@@ -283,6 +297,7 @@ TOOLS: list[dict[str, Any]] = [
                 "y": {"type": "number", "description": "Vertical scroll delta in pixels; positive scrolls down. Default 300 when neither x nor y is given."},
                 "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1') of the element to scroll to or at."},
                 "target": {"type": "string", "description": "Target text, CSS selector, or ref of the element to scroll to or at."},
+                **HUMANIZE_PROPERTY,
                 **COMMON_TOOL_PROPERTIES,
             },
         },
@@ -741,6 +756,7 @@ def handle(msg: dict, edge: Edge) -> dict | None:
                 button=args.get("button", "left"),
                 tab_id=args.get("tabId"),
                 fallback=args.get("fallback", True),
+                humanize=args.get("humanize"),
             )
         elif tool_name == "edge_dblclick":
             res = edge.dblclick(
@@ -752,6 +768,7 @@ def handle(msg: dict, edge: Edge) -> dict | None:
                 y=args.get("y"),
                 tab_id=args.get("tabId"),
                 fallback=args.get("fallback", True),
+                humanize=args.get("humanize"),
             )
         elif tool_name == "edge_rightclick":
             res = edge.rightclick(
@@ -763,6 +780,7 @@ def handle(msg: dict, edge: Edge) -> dict | None:
                 y=args.get("y"),
                 tab_id=args.get("tabId"),
                 fallback=args.get("fallback", True),
+                humanize=args.get("humanize"),
             )
         elif tool_name == "edge_hover":
             res = edge.hover(
@@ -774,6 +792,7 @@ def handle(msg: dict, edge: Edge) -> dict | None:
                 y=args.get("y"),
                 tab_id=args.get("tabId"),
                 fallback=args.get("fallback", True),
+                humanize=args.get("humanize"),
             )
         elif tool_name == "edge_drag":
             res = edge.drag(
@@ -782,6 +801,7 @@ def handle(msg: dict, edge: Edge) -> dict | None:
                 steps=args.get("steps", 10),
                 tab_id=args.get("tabId"),
                 fallback=args.get("fallback", True),
+                humanize=args.get("humanize"),
             )
         elif tool_name == "edge_fill":
             res = edge.fill(
@@ -801,9 +821,10 @@ def handle(msg: dict, edge: Edge) -> dict | None:
                 target=args.get("target"),
                 tab_id=args.get("tabId"),
                 fallback=args.get("fallback", True),
+                humanize=args.get("humanize"),
             )
         elif tool_name == "edge_key":
-            res = edge.key(key=args.get("key", ""), tab_id=args.get("tabId"))
+            res = edge.key(key=args.get("key", ""), tab_id=args.get("tabId"), humanize=args.get("humanize"))
         elif tool_name == "edge_select":
             res = edge.select(
                 target=args.get("target"),
@@ -838,6 +859,7 @@ def handle(msg: dict, edge: Edge) -> dict | None:
                 ref=args.get("ref"),
                 target=args.get("target"),
                 tab_id=args.get("tabId"),
+                humanize=args.get("humanize"),
             )
         elif tool_name == "edge_wait":
             res = edge.wait(

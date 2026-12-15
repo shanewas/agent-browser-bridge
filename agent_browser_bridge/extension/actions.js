@@ -1,6 +1,7 @@
 // Agent Browser Bridge - command router. dispatch() resolves the tab and serializes per tab;
 // execute() is the action switch and is re-entrant (batch calls it directly).
-import { ensureDebugger, getDebuggerError, cdpSend, runOnTab, nativeMove, nativeClick, nativeDrag, nativeScroll, nativeKey, nativeType, captureScreenshot, setFileInputFiles, isDetachError } from "./cdp.js";
+import { ensureDebugger, getDebuggerError, cdpSend, runOnTab, nativeMove, nativeClick, nativeDrag, nativeScroll, nativeKey, nativeType, captureScreenshot, setFileInputFiles, isDetachError, getHumanMode } from "./cdp.js";
+import { sampleBatchPauseMs } from "./human_lib.js";
 import { enableEvents, getConsole, inflightUrls, getOpenDialog, setDialogPolicy } from "./events.js";
 import * as page from "./page.js";
 import { frameOfRef, probeSubframeIds, snapshotTab as framesSnapshotTab } from "./frames.js";
@@ -1423,10 +1424,10 @@ export async function execute(cmd) {
         const hasDbg = await attach(tabId);
         if (hasDbg) {
           const button = action === "rightclick" ? "right" : (p.button || "left");
-          await nativeClick(tabId, x, y, button, 1);
+          await nativeClick(tabId, x, y, button, 1, { humanize: p.humanize });
           if (action === "dblclick") {
             await new Promise(res => setTimeout(res, 50));
-            await nativeClick(tabId, x, y, "left", 2);
+            await nativeClick(tabId, x, y, "left", 2, { humanize: p.humanize });
           }
           showCursor(tabId, x, y, true, p);
           return { success: true, x, y, native: true, ...info };
@@ -1443,7 +1444,7 @@ export async function execute(cmd) {
         const { x, y, info } = loc;
         const hasDbg = await attach(tabId);
         if (hasDbg) {
-          await nativeMove(tabId, x, y);
+          await nativeMove(tabId, x, y, { humanize: p.humanize });
           showCursor(tabId, x, y, false, p);
           if (p.duration) {
             await new Promise(res => setTimeout(res, Number(p.duration)));
@@ -1473,7 +1474,7 @@ export async function execute(cmd) {
         const hasDbg = await attach(tabId);
         if (!hasDbg) return fail("debugger_unavailable", getDebuggerError(tabId) || "Native drag requires debugger permission");
         const onStep = p.highlight === false ? null : (cx, cy) => execInTab(tabId, page.pageCursor, [cx, cy, false]).catch(() => {});
-        await nativeDrag(tabId, Number(fromX), Number(fromY), Number(toX), Number(toY), Number(p.steps || 12), onStep);
+        await nativeDrag(tabId, Number(fromX), Number(fromY), Number(toX), Number(toY), Number(p.steps || 12), onStep, { humanize: p.humanize });
         return { success: true, fromX: Number(fromX), fromY: Number(fromY), toX: Number(toX), toY: Number(toY), native: true };
       }
 
@@ -1584,7 +1585,7 @@ export async function execute(cmd) {
         const hasDbg = await attach(tabId);
         try {
           if (hasDbg && (target || hasCoords(p))) {
-            await nativeClick(tabId, pt.x, pt.y, "left", 1);
+            await nativeClick(tabId, pt.x, pt.y, "left", 1, { humanize: p.humanize });
             showCursor(tabId, pt.x, pt.y, true, p);
           }
           const before = await execInTab(tabId, page.pageReadback, [mode], "ISOLATED", frameId);
@@ -1602,7 +1603,7 @@ export async function execute(cmd) {
           };
           try {
             if (hasDbg) {
-              await nativeType(tabId, text, p.delay === undefined ? 20 : Number(p.delay), { onProgress, deadlineMs });
+              await nativeType(tabId, text, p.delay === undefined ? 20 : Number(p.delay), { onProgress, deadlineMs, humanize: p.humanize });
             } else {
               await execInTab(tabId, page.pageTypeText, [p.selector || null, text, false], "ISOLATED", frameId);
             }
@@ -1717,7 +1718,7 @@ export async function execute(cmd) {
         if (!p.key) return fail("bad_params", "key requires key");
         const hasDbg = await attach(tabId);
         if (hasDbg) {
-          await nativeKey(tabId, p.key);
+          await nativeKey(tabId, p.key, { humanize: p.humanize });
           return { success: true, key: p.key, native: true };
         }
         const res = await execInTab(tabId, page.pagePressKey, [p.key]);
@@ -1741,7 +1742,7 @@ export async function execute(cmd) {
           }
           const hasDbgT = await attach(tabId);
           if (hasDbgT) {
-            await nativeScroll(tabId, r.x, r.y, dx, dy);
+            await nativeScroll(tabId, r.x, r.y, dx, dy, { humanize: p.humanize });
             return { success: true, scrollX: dx, scrollY: dy, native: true };
           }
           const resT = await execInTab(tabId, page.pageScroll, [dx, dy, r.local.x, r.local.y], "ISOLATED", frameOfRef(target));
@@ -1749,7 +1750,7 @@ export async function execute(cmd) {
         }
         const hasDbg = await attach(tabId);
         if (hasDbg) {
-          await nativeScroll(tabId, 500, 300, dx, dy);
+          await nativeScroll(tabId, 500, 300, dx, dy, { humanize: p.humanize });
           return { success: true, scrollX: dx, scrollY: dy, native: true };
         }
         const res = await execInTab(tabId, page.pageScroll, [dx, dy]);
@@ -1770,6 +1771,7 @@ export async function execute(cmd) {
         const steps = p.steps || [];
         return await runOnTab(tab.id, async () => {
           const results = [];
+          let ranAny = false;
           for (const step of steps) {
             if (isPausedFor(tab.id, step.action)) {
               const r = fail("user_takeover", USER_TAKEOVER_ERROR);
@@ -1779,10 +1781,19 @@ export async function execute(cmd) {
             if (step.action === "sleep" || step.action === "wait_ms") {
               await new Promise(r => setTimeout(r, Number(step.ms || 100)));
               results.push({ action: "sleep", success: true, ms: step.ms });
+              ranAny = true;
               continue;
+            }
+            // Human Input Mode: a jittered beat between steps while the
+            // mode is on for this tab (a step's own humanize wins, as it
+            // does for the step itself).
+            const stepHuman = typeof step.humanize === "boolean" ? step.humanize : getHumanMode(tab.id);
+            if (ranAny && stepHuman) {
+              await new Promise(r => setTimeout(r, sampleBatchPauseMs()));
             }
             const stepCmd = { action: step.action, params: { ...step, tabId: step.tabId || tab.id } };
             const r = await execute(stepCmd);
+            ranAny = true;
             results.push(r);
             if (r && r.success === false && step.stopOnError !== false) {
               return fail(r.code || "step_failed", r.error, { stoppedAt: step.action, results, tab: tabInfo(tab) });

@@ -2,6 +2,7 @@
 // One WebSocket to the local daemon; hello on open, pong on ping, commands go to dispatch().
 import { dispatch, setActivityHook, setPauseGate, spotlightEvent, spotlightTakeover, spotlightSessionEnd, spotlightSettingsChanged, spotlightTabClosed, spotlightNavigation, spotlightModeOf } from "./actions.js";
 import { createLockState, lockActivityStart, lockActivityEnd, lockTakeover, lockResume, lockSessionReset, lockTick, lockAppliesToUrl, LOCK_HEARTBEAT_MS } from "./lock_lib.js";
+import { getHumanMode, setHumanMode } from "./cdp.js";
 
 const WS_URL = "ws://127.0.0.1:18999/ws";
 const MAX_BACKOFF_MS = 5000;
@@ -761,6 +762,24 @@ function handleBannerMessage(msg, sender, sendResponse) {
         const t = tabs && tabs[0] ? tabs[0].id : null;
         const w = t !== null ? workingTabs.get(t) : null;
         sendResponse({ ok: true, tabId: t, paused: t !== null && pausedTabs.has(t), working: Boolean(w), agent: agentNameOverride || (w ? (w.agent || null) : null), pausedCount: pausedTabs.size, desktopPaused });
+      }).catch(() => sendResponse({ ok: false }));
+      return "async";
+    }
+    case "HUMAN_STATE_QUERY": {
+      chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => {
+        const t = tabs && tabs[0] ? tabs[0].id : null;
+        sendResponse({ ok: true, tabId: t, human: t !== null && getHumanMode(t) });
+      }).catch(() => sendResponse({ ok: false }));
+      return "async";
+    }
+    case "HUMAN_SET": {
+      const apply = (target) => {
+        if (typeof target === "number") setHumanMode(target, Boolean(msg.human));
+        sendResponse({ ok: true, tabId: typeof target === "number" ? target : null, human: typeof target === "number" ? getHumanMode(target) : false });
+      };
+      if (tabId !== null) { apply(tabId); return true; }
+      chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => {
+        apply(tabs && tabs[0] ? tabs[0].id : null);
       }).catch(() => sendResponse({ ok: false }));
       return "async";
     }
