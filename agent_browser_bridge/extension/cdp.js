@@ -1,5 +1,7 @@
 // Agent Browser Bridge - chrome.debugger session cache, CDP input helpers, per-tab command queue.
 
+import { planMousePath, planDragPath, planTypingGaps, planScrollTicks, samplePressHoldMs, approachStart } from "./human_lib.js";
+
 const attachedTabs = new Set();
 const debuggerErrors = new Map();
 
@@ -127,12 +129,66 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   attachedTabs.delete(tabId);
   debuggerErrors.delete(tabId);
   tabQueues.delete(tabId);
+  humanTabs.delete(tabId);
+  cursorPos.delete(tabId);
 });
+
+// --- Human Input Mode state ---
+// Per-tab on/off, set from the popup through the worker; a per-call
+// opts.humanize (true/false) overrides it for one command. While off,
+// every native* helper below dispatches exactly what it dispatched
+// before this mode existed.
+const humanTabs = new Set();
+
+// CDP cannot read the real cursor position, so the last position this
+// worker dispatched is the best origin a humanized path can start from.
+const cursorPos = new Map();
+
+export function setHumanMode(tabId, on) {
+  if (on) humanTabs.add(tabId);
+  else humanTabs.delete(tabId);
+}
+
+export function getHumanMode(tabId) {
+  return humanTabs.has(tabId);
+}
+
+function humanOn(tabId, opts) {
+  if (opts && typeof opts.humanize === "boolean") return opts.humanize;
+  return humanTabs.has(tabId);
+}
+
+const sleepMs = (ms) => new Promise(r => setTimeout(r, ms));
+
+// Play a human_lib mouse plan back as mouseMoved events. `buttons` is the
+// held-button mask for drags (0 for plain moves).
+async function playMousePlan(tabId, plan, buttons = 0) {
+  for (const pt of plan.points) {
+    if (pt.delayMs > 0) await sleepMs(pt.delayMs);
+    const params = { type: "mouseMoved", x: pt.x, y: pt.y };
+    if (buttons) { params.button = "left"; params.buttons = buttons; }
+    await cdpSend(tabId, "Input.dispatchMouseEvent", params);
+    cursorPos.set(tabId, { x: pt.x, y: pt.y });
+  }
+}
+
+// The origin a humanized path to (x, y) starts from: the last dispatched
+// position, or a short approach point near the target when none is known.
+function pathOrigin(tabId, x, y) {
+  return cursorPos.get(tabId) || approachStart({ x, y });
+}
 
 // --- Native input (CDP Input domain) ---
 
-export async function nativeMove(tabId, x, y) {
+export async function nativeMove(tabId, x, y, opts = {}) {
+  const tx = Math.round(Number(x));
+  const ty = Math.round(Number(y));
+  if (humanOn(tabId, opts)) {
+    await playMousePlan(tabId, planMousePath(pathOrigin(tabId, tx, ty), { x: tx, y: ty }));
+    return;
+  }
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  cursorPos.set(tabId, { x: Number(x), y: Number(y) });
 }
 
 // The pause between press and release. It used to be a hard-coded 40 ms -
@@ -151,21 +207,45 @@ try {
   });
 } catch (e) {}
 
-export async function nativeClick(tabId, x, y, button = "left", clickCount = 1) {
+export async function nativeClick(tabId, x, y, button = "left", clickCount = 1, opts = {}) {
   const cx = Math.round(Number(x));
   const cy = Math.round(Number(y));
   const btnMask = button === "right" ? 2 : (button === "middle" ? 4 : 1);
+  if (humanOn(tabId, opts)) {
+    await playMousePlan(tabId, planMousePath(pathOrigin(tabId, cx, cy), { x: cx, y: cy }));
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: cx, y: cy, button, buttons: btnMask, clickCount });
+    await sleepMs(samplePressHoldMs());
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: cx, y: cy, button, buttons: 0, clickCount });
+    cursorPos.set(tabId, { x: cx, y: cy });
+    return;
+  }
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: cx, y: cy });
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: cx, y: cy, button, buttons: btnMask, clickCount });
   if (pressHoldMs > 0) await new Promise(r => setTimeout(r, pressHoldMs));
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: cx, y: cy, button, buttons: 0, clickCount });
+  cursorPos.set(tabId, { x: cx, y: cy });
 }
 
-export async function nativeDrag(tabId, fromX, fromY, toX, toY, steps = 12, onStep = null) {
+export async function nativeDrag(tabId, fromX, fromY, toX, toY, steps = 12, onStep = null, opts = {}) {
   const fX = Math.round(Number(fromX));
   const fY = Math.round(Number(fromY));
   const tX = Math.round(Number(toX));
   const tY = Math.round(Number(toY));
+  if (humanOn(tabId, opts)) {
+    await playMousePlan(tabId, planMousePath(pathOrigin(tabId, fX, fY), { x: fX, y: fY }));
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: fX, y: fY, button: "left", buttons: 1, clickCount: 1 });
+    await sleepMs(samplePressHoldMs());
+    const drag = planDragPath({ x: fX, y: fY }, { x: tX, y: tY });
+    for (const pt of drag.points) {
+      if (pt.delayMs > 0) await sleepMs(pt.delayMs);
+      await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y, button: "left", buttons: 1 });
+      cursorPos.set(tabId, { x: pt.x, y: pt.y });
+      if (onStep) onStep(pt.x, pt.y);
+    }
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: tX, y: tY, button: "left", buttons: 0, clickCount: 1 });
+    cursorPos.set(tabId, { x: tX, y: tY });
+    return;
+  }
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: fX, y: fY });
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: fX, y: fY, button: "left", buttons: 1, clickCount: 1 });
   await new Promise(r => setTimeout(r, 50));
@@ -173,13 +253,27 @@ export async function nativeDrag(tabId, fromX, fromY, toX, toY, steps = 12, onSt
     const cx = Math.round(fX + (tX - fX) * (i / steps));
     const cy = Math.round(fY + (tY - fY) * (i / steps));
     await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: cx, y: cy, button: "left", buttons: 1 });
+    cursorPos.set(tabId, { x: cx, y: cy });
     if (onStep) onStep(cx, cy);
     await new Promise(r => setTimeout(r, 20));
   }
   await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: tX, y: tY, button: "left", buttons: 0, clickCount: 1 });
+  cursorPos.set(tabId, { x: tX, y: tY });
 }
 
-export async function nativeScroll(tabId, x, y, deltaX, deltaY) {
+export async function nativeScroll(tabId, x, y, deltaX, deltaY, opts = {}) {
+  const sx = Math.round(Number(x));
+  const sy = Math.round(Number(y));
+  if (humanOn(tabId, opts)) {
+    for (const tick of planScrollTicks(deltaX, deltaY)) {
+      if (tick.delayMs > 0) await sleepMs(tick.delayMs);
+      await cdpSend(tabId, "Input.dispatchMouseEvent", {
+        type: "mouseWheel", x: sx, y: sy, deltaX: tick.deltaX, deltaY: tick.deltaY
+      });
+    }
+    cursorPos.set(tabId, { x: sx, y: sy });
+    return;
+  }
   await cdpSend(tabId, "Input.dispatchMouseEvent", {
     type: "mouseWheel",
     x: Math.round(Number(x)),
@@ -187,6 +281,7 @@ export async function nativeScroll(tabId, x, y, deltaX, deltaY) {
     deltaX: Number(deltaX || 0),
     deltaY: Number(deltaY || 0)
   });
+  cursorPos.set(tabId, { x: sx, y: sy });
 }
 
 const KEY_CODES = {
@@ -217,10 +312,12 @@ export function parseKey(keyStr) {
 
 // Type text one character at a time with real key events (autocomplete widgets need keydown).
 // opts.onProgress(n) runs after the nth char is dispatched and may throw to abort;
-// opts.deadlineMs (epoch ms) aborts with a deadline_exceeded error carrying typedSoFar.
+// opts.deadlineMs (epoch ms) aborts with a deadline_exceeded error carrying typedSoFar;
+// opts.humanize swaps the flat delayMs for the human_lib per-key gap plan.
 export async function nativeType(tabId, text, delayMs = 20, opts = {}) {
   const chars = Array.from(String(text));
   const { onProgress = null, deadlineMs = 0 } = opts || {};
+  const gaps = humanOn(tabId, opts) ? planTypingGaps(String(text)) : null;
   for (let i = 0; i < chars.length; i++) {
     if (deadlineMs && Date.now() > Number(deadlineMs)) {
       const err = new Error("deadline exceeded");
@@ -230,13 +327,14 @@ export async function nativeType(tabId, text, delayMs = 20, opts = {}) {
     }
     const ch = chars[i];
     if (ch === "\n" || ch === "\r") {
-      await nativeKey(tabId, "Enter");
+      await nativeKey(tabId, "Enter", opts);
     } else {
       const upper = ch.length === 1 && /[a-z0-9]/i.test(ch) ? ch.toUpperCase().charCodeAt(0) : 0;
       await cdpSend(tabId, "Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch, unmodifiedText: ch, windowsVirtualKeyCode: upper, nativeVirtualKeyCode: upper });
       await cdpSend(tabId, "Input.dispatchKeyEvent", { type: "keyUp", key: ch, windowsVirtualKeyCode: upper, nativeVirtualKeyCode: upper });
     }
-    if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs));
+    const wait = gaps ? gaps[i] : delayMs;
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
     if (onProgress && (i === 0 || (i + 1) % 8 === 0)) {
       await onProgress(i + 1);
     }
@@ -274,7 +372,7 @@ export async function setFileInputFiles(tabId, selector, files) {
   await cdpSend(tabId, "DOM.setFileInputFiles", { nodeId, files });
 }
 
-export async function nativeKey(tabId, keyStr) {
+export async function nativeKey(tabId, keyStr, opts = {}) {
   const { key, modifiers, vk } = parseKey(keyStr);
   await cdpSend(tabId, "Input.dispatchKeyEvent", {
     type: "rawKeyDown", key, code: key, modifiers, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk
@@ -283,6 +381,9 @@ export async function nativeKey(tabId, keyStr) {
     const txt = key === "Enter" ? "\r" : key;
     await cdpSend(tabId, "Input.dispatchKeyEvent", { type: "char", text: txt, unmodifiedText: txt, modifiers });
   }
+  // Human Input Mode holds the key for a sampled beat before release,
+  // like the press hold on a click; mode off dispatches back to back.
+  if (humanOn(tabId, opts)) await sleepMs(samplePressHoldMs());
   await cdpSend(tabId, "Input.dispatchKeyEvent", {
     type: "keyUp", key, code: key, modifiers, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk
   });
