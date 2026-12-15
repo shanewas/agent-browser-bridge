@@ -584,36 +584,46 @@ class Edge:
             p["tabId"] = tab_id
         return p
 
-    def click(self, target=None, selector=None, text=None, ref=None, x=None, y=None, button="left", modifiers=None, tab_id=None, fallback=True) -> dict:
+    def click(self, target=None, selector=None, text=None, ref=None, x=None, y=None, button="left", modifiers=None, tab_id=None, fallback=True, humanize=None) -> dict:
         p = self._resolve_target_params(target, selector, text, ref, x, y, button, modifiers, tab_id)
         if fallback is False:
             p["fallback"] = False
+        if humanize is not None:
+            p["humanize"] = humanize
         return self.send("click", p)
 
-    def dblclick(self, target=None, selector=None, text=None, ref=None, x=None, y=None, button="left", modifiers=None, tab_id=None, fallback=True) -> dict:
+    def dblclick(self, target=None, selector=None, text=None, ref=None, x=None, y=None, button="left", modifiers=None, tab_id=None, fallback=True, humanize=None) -> dict:
         p = self._resolve_target_params(target, selector, text, ref, x, y, button, modifiers, tab_id)
         if fallback is False:
             p["fallback"] = False
+        if humanize is not None:
+            p["humanize"] = humanize
         return self.send("dblclick", p)
 
-    def rightclick(self, target=None, selector=None, text=None, ref=None, x=None, y=None, tab_id=None, fallback=True) -> dict:
+    def rightclick(self, target=None, selector=None, text=None, ref=None, x=None, y=None, tab_id=None, fallback=True, humanize=None) -> dict:
         p = self._resolve_target_params(target, selector, text, ref, x, y, "right", None, tab_id)
         if fallback is False:
             p["fallback"] = False
+        if humanize is not None:
+            p["humanize"] = humanize
         return self.send("rightclick", p)
 
-    def hover(self, target=None, selector=None, text=None, ref=None, x=None, y=None, tab_id=None, fallback=True) -> dict:
+    def hover(self, target=None, selector=None, text=None, ref=None, x=None, y=None, tab_id=None, fallback=True, humanize=None) -> dict:
         p = self._resolve_target_params(target, selector, text, ref, x, y, "left", None, tab_id)
         if fallback is False:
             p["fallback"] = False
+        if humanize is not None:
+            p["humanize"] = humanize
         return self.send("hover", p)
 
-    def drag(self, from_target, to_target, steps: int = 10, tab_id=None, fallback=True) -> dict:
+    def drag(self, from_target, to_target, steps: int = 10, tab_id=None, fallback=True, humanize=None) -> dict:
         p = {"from": from_target, "to": to_target, "steps": steps}
         if tab_id is not None:
             p["tabId"] = tab_id
         if fallback is False:
             p["fallback"] = False
+        if humanize is not None:
+            p["humanize"] = humanize
         return self.send("drag", p)
 
     def fill(self, target=None, text: str = "", ref=None, append: bool = False, clear: bool = True, tab_id=None, fallback=True) -> dict:
@@ -628,7 +638,7 @@ class Edge:
             p["fallback"] = False
         return self.send("fill", p)
 
-    def type(self, text: str, delay: int = 20, ref=None, target=None, tab_id=None, fallback=True) -> dict:
+    def type(self, text: str, delay: int = 20, ref=None, target=None, tab_id=None, fallback=True, humanize=None) -> dict:
         p = {"text": text, "delay": delay}
         if ref is not None:
             p["ref"] = ref
@@ -638,12 +648,16 @@ class Edge:
             p["tabId"] = tab_id
         if fallback is False:
             p["fallback"] = False
+        if humanize is not None:
+            p["humanize"] = humanize
         return self.send("type", p)
 
-    def key(self, key: str, tab_id=None) -> dict:
+    def key(self, key: str, tab_id=None, humanize=None) -> dict:
         p = {"key": key}
         if tab_id is not None:
             p["tabId"] = tab_id
+        if humanize is not None:
+            p["humanize"] = humanize
         return self.send("key", p)
 
     def check_radio(self, target=None, ref=None, selector: str = None, text: str = None, value: str = None, tab_id=None, fallback=True) -> dict:
@@ -787,7 +801,7 @@ class Edge:
         ids = list(tab_ids) if isinstance(tab_ids, (list, tuple)) else [tab_ids]
         return self.send("group_ungroup", {"tabIds": ids})
 
-    def scroll(self, x=None, y=None, ref=None, target=None, tab_id=None) -> dict:
+    def scroll(self, x=None, y=None, ref=None, target=None, tab_id=None, humanize=None) -> dict:
         p = {}
         if x is not None:
             p["x"] = x
@@ -799,6 +813,8 @@ class Edge:
             p["target"] = target
         if tab_id is not None:
             p["tabId"] = tab_id
+        if humanize is not None:
+            p["humanize"] = humanize
         return self.send("scroll", p)
 
     def wait(self, text=None, selector=None, ref=None, url=None, load=False, idle=False, timeout=5000, tab_id=None) -> dict:
