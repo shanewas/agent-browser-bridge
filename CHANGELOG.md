@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 4.8.0
+
+Human Input Mode: the agent's input can move at a human pace and shape, per tab, and the popup tells you how to start a stopped daemon.
+
+- New: Human Input Mode. Turn it on for a tab in the popup and the agent's clicks travel a curved path instead of teleporting, presses hold for a natural beat, typing lands at a human cadence with pauses at word boundaries, and scrolls arrive as a few eased wheel ticks that still land on the exact requested distance. It is off by default and changes nothing while off: dispatch at full speed is byte-for-byte what 4.7.0 sent. A single command can override the tab either way (`humanize` in the command params, `--human` on the CLI, `humanize` on the MCP input tools), and batches pause briefly between steps while the mode is on. Timing only: no character typed is ever altered, and nothing about the browser's identity changes.
+- The popup's disconnected state now shows the exact command to start the daemon, `agent-bridge daemon start`, with a copy button and a line on where to run it, instead of leaving a bare offline badge.
+
 ## 4.7.0
 
 Listing release for the Official MCP Registry: no behavior change.
