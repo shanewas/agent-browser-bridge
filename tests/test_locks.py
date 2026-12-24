@@ -118,3 +118,35 @@ def test_lock_wait_counts_against_the_call_timeout(patient_daemon):
         ext.close()
     assert code == 200 and body["code"] == "tab_busy", body
     assert elapsed < 3, elapsed
+
+
+def test_tab_busy_failure_log_names_the_lock_wait_stage(tmp_path):
+    # Item 4 staging: a call that expires waiting for the tab lock must be
+    # logged with stage=lock_wait, distinct from an extension-reply timeout.
+    port = free_port()
+    handle = DaemonHandle(port, tmp_path)
+    handle.start(extra_env={"EDGE_BRIDGE_LOCK_TIMEOUT": "1"})
+    try:
+        release = threading.Event()
+
+        def handler(action, params):
+            if params.get("target") == "block":
+                assert release.wait(timeout=15)
+            return {"success": True}
+
+        ext = FakeExtension(port, handler=handler).connect().run()
+        time.sleep(0.3)
+        t = threading.Thread(target=lambda: handle.exec("click", {"target": "block", "tabId": 5}, timeout=15))
+        t.start()
+        time.sleep(0.5)
+        code, body = handle.exec("click", {"target": "b", "tabId": 5}, timeout=10)
+        assert code == 200 and body["code"] == "tab_busy"
+        release.set()
+        t.join(timeout=15)
+        ext.close()
+        log = (tmp_path / "bridge.log").read_text(encoding="utf-8", errors="replace")
+        lines = [ln for ln in log.splitlines() if "command_failed" in ln]
+        assert len(lines) == 1, lines
+        assert "code=tab_busy" in lines[0] and "stage=lock_wait" in lines[0]
+    finally:
+        handle.stop()

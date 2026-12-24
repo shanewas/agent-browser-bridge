@@ -284,6 +284,8 @@ def _diag_reset() -> None:
     _diag.tab_id = None
     _diag.step = None
     _diag.stage = "dispatch"
+    _diag.lock_ms = None
+    _diag.reply_ms = None
 
 
 def _diag_begin(action, tab_id=None) -> None:
@@ -1286,9 +1288,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                         # one, so daemon, worker and client stay in step.
                         _log_command_failure(
                             _sc, res.get("code") if isinstance(res, dict) else None,
-                            (time.perf_counter() - t_req) * 1000,
-                            stage=getattr(_diag, "stage", "dispatch") if _sc != 200
-                            else "extension_reply")
+                            (time.perf_counter() - t_req) * 1000)
                         self._respond(200, res)
                         return
                     res = {**res, "doing": cleaned_doing}
@@ -1419,10 +1419,16 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 with state.lock:
                     tab_lock = state.tab_lock_locked(forward_tab)
                 # Waiting for the lock counts against the deadline, so a queued call can't run after its caller gave up.
-                if not tab_lock.acquire(timeout=max(0.0, min(state.lock_timeout_sec, deadline - time.time()))):
-                    _diag.stage = "lock_wait"
+                # The stage is set before each wait, so a failure line names
+                # the wait that expired, not a guess from the result code.
+                _diag.stage = "lock_wait"
+                t_lock = time.perf_counter()
+                acquired = tab_lock.acquire(timeout=max(0.0, min(state.lock_timeout_sec, deadline - time.time())))
+                _diag.lock_ms = (time.perf_counter() - t_lock) * 1000
+                if not acquired:
                     return ({"success": False, "code": "tab_busy", "tabId": forward_tab,
                              "error": f"Tab {forward_tab} is busy; another call holds its lock"}, 200)
+                _diag.stage = "dispatch"
             try:
                 # Execution-time recheck: the pause may have landed while this call
                 # waited on the tab lock, and an admission-time pass proves nothing
@@ -1432,14 +1438,8 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                                                          session_token=session_token,
                                                          tab_ids=_param_tab_ids(params) if action in ("group_move", "group_ungroup") else None)
                 if blocked is not None:
-                    _diag.stage = "dispatch"
                     return (blocked, 200)
-                res, status_code = self._dispatch_once(state, action, params, deadline, tab_scoped, agent=agent, doing=doing)
-                if status_code == 200 and not action.startswith("desktop_") \
-                        and not (isinstance(res, dict) and res.get("success")):
-                    # The extension answered with a failure of its own.
-                    _diag.stage = "extension_reply"
-                return (res, status_code)
+                return self._dispatch_once(state, action, params, deadline, tab_scoped, agent=agent, doing=doing)
             finally:
                 if tab_lock is not None:
                     tab_lock.release()
@@ -1451,20 +1451,21 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
     @staticmethod
     def _dispatch_desktop(state, action, params, deadline):
         wait = max(0.0, min(state.lock_timeout_sec, deadline - time.time()))
-        if not state.desktop_lock.acquire(timeout=wait):
-            _diag.stage = "lock_wait"
+        _diag.stage = "lock_wait"
+        t_lock = time.perf_counter()
+        acquired = state.desktop_lock.acquire(timeout=wait)
+        _diag.lock_ms = (time.perf_counter() - t_lock) * 1000
+        if not acquired:
             return ({"success": False, "code": "desktop_busy",
                      "error": "another desktop action is running; retry shortly"}, 200)
+        _diag.stage = "desktop"
         try:
             with state.lock:
                 blocked = state.pause_blocked_locked(action)
             if blocked is not None:
                 _diag.stage = "dispatch"
                 return (blocked, 200)
-            res = state.desktop.handle(action, params, remaining=deadline - time.time())
-            if not (isinstance(res, dict) and res.get("success")):
-                _diag.stage = "desktop"
-            return (res, 200)
+            return (state.desktop.handle(action, params, remaining=deadline - time.time()), 200)
         finally:
             state.desktop_lock.release()
 
@@ -1509,11 +1510,14 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 else:
                     t_sent = time.perf_counter()
         if not live:
-            _diag.stage = "dispatch"
             return ({"success": False, "code": "extension_offline",
                      "error": "Edge extension is not connected. Open Edge and check the Agent Browser Bridge popup shows Connected."}, 504)
+        # From here the call is waiting on the extension's reply; that wait
+        # is measured apart from the tab-lock wait in _dispatch_guarded.
+        _diag.stage = "extension_reply"
         rem = max(0.01, deadline - time.time())
         finished = event.wait(timeout=rem)
+        _diag.reply_ms = (time.perf_counter() - (t_sent or t_start)) * 1000
         with state.lock:
             state.pending.pop(cmd_id, None)
             if finished:
@@ -1533,7 +1537,6 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                                "error": f"Extension {state.ext_version} is connected; Spotlight needs extension {SPOTLIGHT_MIN_EXTENSION} or newer. Update it from the Edge Add-ons store, or reload the unpacked extension from {config.extension_dir()}."}
                     return (res, 200)
             state.results.pop(cmd_id, None)
-            _diag.stage = "extension_reply"
             return ({"success": False, "code": "timeout",
                      "error": "Command timed out waiting for Edge extension response"}, 504)
 
