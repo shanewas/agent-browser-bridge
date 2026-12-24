@@ -228,9 +228,12 @@ export function planTypingGaps(text, rand = Math.random) {
   return gaps;
 }
 
-// Split a scroll into eased wheel ticks. The per-axis deltas are rounded
-// per tick and the final tick absorbs the rounding, so the ticks sum
-// exactly to the requested totals on both axes, signs included.
+// Split a scroll into eased wheel ticks. Each tick is the difference of
+// cumulative rounded shares of the total, so the ticks sum exactly to
+// the requested totals on both axes and no tick ever moves against the
+// requested direction (per-tick rounding could overshoot a small total
+// and force a reversing final tick, or round a small total away to
+// nothing on every tick).
 export function planScrollTicks(deltaX, deltaY, rand = Math.random) {
   const totalX = Math.round(Number(deltaX || 0));
   const totalY = Math.round(Number(deltaY || 0));
@@ -243,25 +246,21 @@ export function planScrollTicks(deltaX, deltaY, rand = Math.random) {
     wsum += w;
   }
   const ticks = [];
-  let usedX = 0;
-  let usedY = 0;
+  let cumWeight = 0;
+  let prevX = 0;
+  let prevY = 0;
   for (let i = 0; i < n; i++) {
-    let dx;
-    let dy;
-    if (i === n - 1) {
-      dx = totalX - usedX;
-      dy = totalY - usedY;
-    } else {
-      dx = Math.round(totalX * (weights[i] / wsum));
-      dy = Math.round(totalY * (weights[i] / wsum));
-      usedX += dx;
-      usedY += dy;
-    }
+    cumWeight += weights[i];
+    const frac = i === n - 1 ? 1 : cumWeight / wsum;
+    const cumX = Math.round(frac * totalX);
+    const cumY = Math.round(frac * totalY);
     ticks.push({
-      deltaX: dx,
-      deltaY: dy,
+      deltaX: cumX - prevX,
+      deltaY: cumY - prevY,
       delayMs: i === 0 ? 0 : Math.round(sample(rand, 35, 80)),
     });
+    prevX = cumX;
+    prevY = cumY;
   }
   return ticks;
 }
