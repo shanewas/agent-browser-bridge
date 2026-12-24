@@ -682,3 +682,156 @@ def test_a_desktop_wait_past_the_call_deadline_is_refused(tmp_path):
     state, keyboard = _desktop_state(tmp_path)
     res, code = BridgeRequestHandler._dispatch_once(None, state, "desktop_wait", {"seconds": 5}, time.time() + 1, False)
     assert (code, res["code"]) == (200, "timeout") and keyboard.calls == []
+
+
+def _failure_lines(handle):
+    log = handle.home / "bridge.log"
+    if not log.exists():
+        return []
+    return [ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines()
+            if "command_failed" in ln]
+
+
+def test_failure_log_records_worker_failure(daemon):
+    def handler(action, params):
+        return {"success": False, "code": "target_not_found",
+                "error": "no such thing at http://secret.example/x"}
+
+    ext = FakeExtension(daemon.port, handler=handler).connect().run()
+    assert _wait_active(daemon)
+    code, body = daemon.exec("click", {"tabId": 5})
+    assert code == 200 and body["success"] is False
+    lines = _failure_lines(daemon)
+    assert len(lines) == 1, lines
+    assert "action=click" in lines[0] and "code=target_not_found" in lines[0]
+    assert "tab=5" in lines[0] and "status=200" in lines[0]
+    assert "stage=extension_reply" in lines[0] and "elapsed_ms=" in lines[0]
+    assert "secret" not in lines[0]
+    ext.close()
+
+
+def test_failure_log_ignores_successes(daemon, fake_ext):
+    code, body = daemon.exec("ping")
+    assert body["success"] is True
+    assert _failure_lines(daemon) == []
+
+
+def test_failure_log_records_offline_504(daemon):
+    code, body = daemon.exec("click", {"tabId": 5})
+    assert code == 504 and body["code"] == "extension_offline"
+    lines = _failure_lines(daemon)
+    assert len(lines) == 1, lines
+    assert "status=504" in lines[0] and "code=extension_offline" in lines[0]
+    assert "stage=dispatch" in lines[0]
+
+
+def test_failure_log_records_timeout_stage(daemon):
+    ext = FakeExtension(daemon.port).connect().run()
+    assert _wait_active(daemon)
+    code, body = daemon.exec("sleep", {"ms": 2500}, timeout=1)
+    assert code == 504 and body["code"] == "timeout"
+    lines = _failure_lines(daemon)
+    assert len(lines) == 1, lines
+    assert "code=timeout" in lines[0] and "status=504" in lines[0]
+    assert "stage=extension_reply" in lines[0]
+    ext.close()
+
+
+def test_failure_log_records_pre_dispatch_denial(daemon):
+    def handler(action, params):
+        return {"success": True, "tab": {"id": 7, "title": "T", "url": "http://x/"}}
+
+    ext = FakeExtension(daemon.port, handler=handler).connect().run()
+    assert _wait_active(daemon)
+    ext.send_text(json.dumps({"control": "takeover", "id": "t1", "tabId": 7, "paused": True}))
+    body = {}
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        code, body = daemon.exec("click", {"tabId": 7})
+        if body.get("code") == "user_takeover":
+            break
+        time.sleep(0.2)
+    assert body.get("code") == "user_takeover", body
+    lines = _failure_lines(daemon)
+    assert len(lines) == 1, lines
+    assert "code=user_takeover" in lines[0] and "stage=dispatch" in lines[0]
+    assert "tab=7" in lines[0]
+    ext.close()
+
+
+def test_failure_log_records_desktop_failure(daemon):
+    code, body = daemon.exec("desktop_launch", {"command": "calc"})
+    assert code == 200 and body["success"] is False
+    # The launch gate on Windows, the platform gate elsewhere: either way a
+    # desktop-stage failure.
+    assert body["code"] in {"desktop_launch_disabled", "desktop_unsupported"}, body
+    lines = _failure_lines(daemon)
+    assert len(lines) == 1, lines
+    assert "action=desktop_launch" in lines[0] and "stage=desktop" in lines[0]
+    assert f"code={body['code']}" in lines[0]
+
+
+def test_failure_log_batch_steps(daemon):
+    def handler(action, params):
+        if params.get("target") == "bad":
+            return {"success": False, "code": "target_not_found", "error": "no"}
+        return {"success": True, "tab": {"id": 5, "title": "T", "url": "http://x/"}}
+
+    ext = FakeExtension(daemon.port, handler=handler).connect().run()
+    assert _wait_active(daemon)
+    code, body = daemon.exec("batch", {"steps": [
+        {"action": "click", "target": "ok", "tabId": 5},
+        {"action": "click", "target": "bad", "tabId": 5, "stopOnError": False},
+        {"action": "click", "target": "ok", "tabId": 5},
+    ]})
+    assert code == 200 and body["success"] is True, body
+    lines = _failure_lines(daemon)
+    assert len(lines) == 1, lines
+    assert "step=1" in lines[0] and "code=target_not_found" in lines[0]
+    # A stopped batch logs the failed step once; the batch adds no entry.
+    code, body = daemon.exec("batch", {"steps": [
+        {"action": "click", "target": "bad", "tabId": 5},
+        {"action": "click", "target": "ok", "tabId": 5},
+    ]})
+    assert code == 200 and body["success"] is False
+    lines = _failure_lines(daemon)
+    assert len(lines) == 2, lines
+    assert "step=0" in lines[1]
+    ext.close()
+
+
+def test_failure_log_sanitizes_hostile_fields(daemon):
+    secret = "SECRET_DO_NOT_LOG"
+
+    def handler(action, params):
+        return {"success": False, "code": f"bad\n{secret}",
+                "error": f"boom {secret} https://evil.example/{secret}"}
+
+    ext = FakeExtension(daemon.port, handler=handler).connect().run()
+    assert _wait_active(daemon)
+    code, body = daemon.exec(f"click\n{secret}", {"tabId": 5})
+    assert code == 200 and body["success"] is False
+    code, body = daemon.exec("batch", {"steps": [{"action": "click", "tabId": f"5\n{secret}"}]})
+    assert body["success"] is False
+    raw = (daemon.home / "bridge.log").read_text(encoding="utf-8", errors="replace")
+    assert secret not in raw
+    lines = _failure_lines(daemon)
+    assert len(lines) == 2, lines
+    assert "action=other" in lines[0] and "code=other" in lines[0]
+    assert "tab=-" in lines[1] and "step=0" in lines[1]
+    ext.close()
+
+
+def test_failure_log_survives_daemon_restart(tmp_path):
+    port = free_port()
+    h1 = DaemonHandle(port, tmp_path).start()
+    code, body = h1.exec("click", {"tabId": 5})
+    assert code == 504 and body["code"] == "extension_offline"
+    h1.stop()
+    h2 = DaemonHandle(port, tmp_path).start()
+    try:
+        lines = _failure_lines(h2)
+        assert len(lines) == 1, lines
+        assert "code=extension_offline" in lines[0]
+    finally:
+        h2.stop()
