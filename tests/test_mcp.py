@@ -491,3 +491,65 @@ def test_desktop_fast_shot_is_jpeg_content():
 def test_desktop_unsupported_is_an_error_result():
     edge = _StubEdge({"success": False, "code": "desktop_unsupported", "error": "desktop control runs on Windows only"})
     assert _call(edge, "desktop_screen", {})["result"]["isError"] is True
+
+
+class _ScrollRecordingEdge:
+    def __init__(self):
+        self.calls = []
+
+    def scroll(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"success": True}
+
+
+def test_edge_scroll_schema_declares_selector():
+    from agent_browser_bridge.mcp import TOOLS
+    scroll = next(t for t in TOOLS if t["name"] == "edge_scroll")
+    assert "selector" in scroll["inputSchema"]["properties"]
+
+
+def test_edge_scroll_forwards_selector_with_deltas():
+    edge = _ScrollRecordingEdge()
+    resp = _call(edge, "edge_scroll", {"selector": "#box", "y": 200})
+    assert resp["result"]["isError"] is False
+    assert edge.calls[0]["selector"] == "#box"
+    assert edge.calls[0]["y"] == 200
+
+
+def test_edge_scroll_forwards_selector_only():
+    edge = _ScrollRecordingEdge()
+    resp = _call(edge, "edge_scroll", {"selector": "#box"})
+    assert resp["result"]["isError"] is False
+    assert edge.calls[0]["selector"] == "#box"
+
+
+def test_edge_scroll_forwards_invalid_selector_verbatim():
+    # The MCP layer does not validate CSS; the worker reports bad_selector.
+    edge = _ScrollRecordingEdge()
+    resp = _call(edge, "edge_scroll", {"selector": "###["})
+    assert resp["result"]["isError"] is False
+    assert edge.calls[0]["selector"] == "###["
+
+
+def test_client_scroll_selector_param_precedence(monkeypatch):
+    from agent_browser_bridge.client import Edge
+
+    sent = []
+
+    def fake_send(self, action, params=None, timeout=None):
+        sent.append((action, dict(params or {})))
+        return {"success": True}
+
+    monkeypatch.setattr(Edge, "send", fake_send)
+    edge = Edge()
+    edge.scroll(selector="#box", y=200)
+    assert sent[-1] == ("scroll", {"y": 200, "selector": "#box"})
+    edge.scroll(selector="#box")
+    assert sent[-1] == ("scroll", {"selector": "#box"})
+    # ref wins over target and selector; target wins over selector.
+    edge.scroll(ref="e1", target="Main", selector="#box")
+    assert sent[-1] == ("scroll", {"ref": "e1"})
+    edge.scroll(target="Main", selector="#box")
+    assert sent[-1] == ("scroll", {"target": "Main"})
+    edge.scroll(y=100)
+    assert sent[-1] == ("scroll", {"y": 100})

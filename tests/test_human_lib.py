@@ -114,6 +114,28 @@ for (const [tx, ty] of [[0, 300], [0, -450], [120, 0], [3, 7], [0, 1], [0, -1], 
   }
 }
 
+// --- scroll ticks: cumulative distribution (no reversal, no vanishing) --------
+out.scrollAdv = [];
+{
+  let altCalls = 0;
+  const rngs = {
+    const99: () => 0.99,
+    const0: () => 0,
+    alternating: () => (altCalls++ % 2 ? 0.99 : 0.01),
+  };
+  for (const [tx, ty] of [[0, 0], [0, 1], [0, -1], [0, 3], [0, -3], [0, 0.4], [0, 200], [0, -450], [3, 7], [-450, 200]]) {
+    for (const [name, rng] of Object.entries(rngs)) {
+      altCalls = 0;
+      const ticks = planScrollTicks(tx, ty, rng);
+      out.scrollAdv.push({
+        tx, ty, rng: name, n: ticks.length,
+        dxs: ticks.map((t) => t.deltaX),
+        dys: ticks.map((t) => t.deltaY),
+      });
+    }
+  }
+}
+
 // --- approach start ---------------------------------------------------------------
 {
   const s = approachStart({ x: 500, y: 300 }, createRng(1));
@@ -199,6 +221,26 @@ def test_scroll_ticks_sum_exactly(results):
         assert 3 <= s["n"] <= 6
         assert s["sumX"] == s["tx"], s
         assert s["sumY"] == s["ty"], s
+
+
+def test_scroll_ticks_never_reverse_or_vanish(results):
+    for s in results["scrollAdv"]:
+        assert 3 <= s["n"] <= 6, s
+        for axis, total_key in (("dxs", "tx"), ("dys", "ty")):
+            total = round(s[total_key])
+            deltas = s[axis]
+            assert sum(deltas) == total, s
+            if total == 0:
+                assert all(d == 0 for d in deltas), s
+                continue
+            sign = 1 if total > 0 else -1
+            # No tick may move against the requested direction.
+            assert all(d * sign >= 0 for d in deltas), s
+            # A non-zero total must actually move.
+            assert any(d != 0 for d in deltas), s
+            # Large totals clear every tick's share by a wide margin.
+            if abs(total) >= 100:
+                assert all(d != 0 for d in deltas), s
 
 
 def test_approach_start_is_near_the_target(results):

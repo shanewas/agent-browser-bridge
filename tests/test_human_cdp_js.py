@@ -124,6 +124,31 @@ cdp.setHumanMode(4, true);
 removedListener(4);
 out.after_close = cdp.getHumanMode(4);
 
+// 11. A deadline that already passed dispatches no wheel in either mode
+// (this is what a scroll whose target resolution ate the deadline sees
+// by the time it reaches dispatch).
+cdp.setHumanMode(5, false);
+reset();
+let threw = null;
+try { await cdp.nativeScroll(5, 500, 300, 0, 300, { deadlineMs: Date.now() - 1 }); }
+catch (e) { threw = e.code; }
+out.deadline_off = { threw, wheels: wheels().length };
+
+cdp.setHumanMode(5, true);
+reset();
+threw = null;
+try { await cdp.nativeScroll(5, 500, 300, 0, 300, { deadlineMs: Date.now() - 1 }); }
+catch (e) { threw = e.code; }
+out.deadline_on = { threw, wheels: wheels().length };
+
+// 12. A deadline landing mid-playback stops the remaining ticks: the
+// first tick has no delay and goes out, the rest never dispatch.
+reset();
+threw = null;
+try { await cdp.nativeScroll(5, 500, 300, 0, 300, { deadlineMs: Date.now() + 30 }); }
+catch (e) { threw = e.code; }
+out.deadline_mid = { threw, wheels: wheels().length };
+
 console.log(JSON.stringify(out));
 process.exit(0);
 """
@@ -186,3 +211,13 @@ def test_mode_on_typing_event_count_unchanged(results):
 
 def test_tab_close_forgets_the_mode(results):
     assert results["after_close"] is False
+
+
+def test_expired_deadline_dispatches_no_wheel(results):
+    assert results["deadline_off"] == {"threw": "deadline_exceeded", "wheels": 0}
+    assert results["deadline_on"] == {"threw": "deadline_exceeded", "wheels": 0}
+
+
+def test_deadline_stops_human_playback_midway(results):
+    assert results["deadline_mid"]["threw"] == "deadline_exceeded"
+    assert results["deadline_mid"]["wheels"] == 1

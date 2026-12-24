@@ -801,7 +801,7 @@ class Edge:
         ids = list(tab_ids) if isinstance(tab_ids, (list, tuple)) else [tab_ids]
         return self.send("group_ungroup", {"tabIds": ids})
 
-    def scroll(self, x=None, y=None, ref=None, target=None, tab_id=None, humanize=None) -> dict:
+    def scroll(self, x=None, y=None, ref=None, target=None, selector=None, tab_id=None, humanize=None) -> dict:
         p = {}
         if x is not None:
             p["x"] = x
@@ -811,6 +811,8 @@ class Edge:
             p["ref"] = ref
         elif target is not None:
             p["target"] = target
+        elif selector is not None:
+            p["selector"] = selector
         if tab_id is not None:
             p["tabId"] = tab_id
         if humanize is not None:

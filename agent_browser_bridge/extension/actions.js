@@ -1732,6 +1732,8 @@ export async function execute(cmd) {
         // Defaults apply only when both deltas are absent, so an explicit 0 stays 0.
         const dx = hasX ? Number(p.x) : 0;
         const dy = hasY ? Number(p.y) : (hasDeltas ? 0 : 300);
+        const deadlineMs = Number(p.deadlineMs) || 0;
+        const pastDeadline = () => deadlineMs && Date.now() > deadlineMs;
         const target = p.ref || p.target || p.selector;
         if (target) {
           const r = await resolveTargetWithWait(tabId, target, p.timeout || 5000, { highlight: p.highlight });
@@ -1740,19 +1742,34 @@ export async function execute(cmd) {
             // pageResolve already scrolled the element into view.
             return { success: true, scrolledIntoView: true, x: r.x, y: r.y };
           }
+          // Target resolution may have eaten the whole deadline; a wheel
+          // dispatched now would land after the caller gave up.
+          if (pastDeadline()) return fail("deadline_exceeded", "Scroll deadline passed before dispatch");
           const hasDbgT = await attach(tabId);
           if (hasDbgT) {
-            await nativeScroll(tabId, r.x, r.y, dx, dy, { humanize: p.humanize });
+            try {
+              await nativeScroll(tabId, r.x, r.y, dx, dy, { humanize: p.humanize, deadlineMs });
+            } catch (e) {
+              if (e && e.code === "deadline_exceeded") return fail("deadline_exceeded", "Scroll deadline passed during dispatch");
+              throw e;
+            }
             return { success: true, scrollX: dx, scrollY: dy, native: true };
           }
+          if (pastDeadline()) return fail("deadline_exceeded", "Scroll deadline passed before dispatch");
           const resT = await execInTab(tabId, page.pageScroll, [dx, dy, r.local.x, r.local.y], "ISOLATED", frameOfRef(target));
           return resT && resT.success ? { ...resT, native: false, debuggerError: getDebuggerError(tabId) } : resT;
         }
         const hasDbg = await attach(tabId);
         if (hasDbg) {
-          await nativeScroll(tabId, 500, 300, dx, dy, { humanize: p.humanize });
+          try {
+            await nativeScroll(tabId, 500, 300, dx, dy, { humanize: p.humanize, deadlineMs });
+          } catch (e) {
+            if (e && e.code === "deadline_exceeded") return fail("deadline_exceeded", "Scroll deadline passed during dispatch");
+            throw e;
+          }
           return { success: true, scrollX: dx, scrollY: dy, native: true };
         }
+        if (pastDeadline()) return fail("deadline_exceeded", "Scroll deadline passed before dispatch");
         const res = await execInTab(tabId, page.pageScroll, [dx, dy]);
         return res && res.success ? { ...res, native: false, debuggerError: getDebuggerError(tabId) } : res;
       }

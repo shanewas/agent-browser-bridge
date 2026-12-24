@@ -264,9 +264,21 @@ export async function nativeDrag(tabId, fromX, fromY, toX, toY, steps = 12, onSt
 export async function nativeScroll(tabId, x, y, deltaX, deltaY, opts = {}) {
   const sx = Math.round(Number(x));
   const sy = Math.round(Number(y));
+  // A scroll that starts (or is still playing back) after the command's
+  // deadline must not land: the caller has already been told it timed
+  // out. Mirrors nativeType's deadline handling. opts.deadlineMs is epoch
+  // ms; 0 or absent means no deadline and dispatch is exactly as before.
+  const deadlineMs = Number((opts || {}).deadlineMs) || 0;
+  const pastDeadline = () => deadlineMs && Date.now() > deadlineMs;
+  const deadlineError = () => {
+    const err = new Error("deadline exceeded");
+    err.code = "deadline_exceeded";
+    return err;
+  };
   if (humanOn(tabId, opts)) {
     for (const tick of planScrollTicks(deltaX, deltaY)) {
       if (tick.delayMs > 0) await sleepMs(tick.delayMs);
+      if (pastDeadline()) throw deadlineError();
       await cdpSend(tabId, "Input.dispatchMouseEvent", {
         type: "mouseWheel", x: sx, y: sy, deltaX: tick.deltaX, deltaY: tick.deltaY
       });
@@ -274,6 +286,7 @@ export async function nativeScroll(tabId, x, y, deltaX, deltaY, opts = {}) {
     cursorPos.set(tabId, { x: sx, y: sy });
     return;
   }
+  if (pastDeadline()) throw deadlineError();
   await cdpSend(tabId, "Input.dispatchMouseEvent", {
     type: "mouseWheel",
     x: Math.round(Number(x)),

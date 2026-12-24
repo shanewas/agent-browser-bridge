@@ -231,6 +231,89 @@ def setup_logging(home_dir: Path):
     logger.addHandler(handler)
 
 
+# --- Failure diagnostics ---------------------------------------------------
+# One bounded line per failed authenticated command, in the same rotating
+# log, so a failure can be inspected after the fact. Only allowlisted
+# fields are recorded: the action and the error code are mapped through
+# the fixed sets below (anything else becomes "other"), the tab id and
+# batch step are integers or "-", and the elapsed time and stage come from
+# the dispatch itself. Arguments, error text, URLs and page content never
+# reach the log. The context is per-thread and reset at the start of every
+# request, because a keep-alive connection reuses its handler thread.
+
+_KNOWN_ACTIONS = frozenset({
+    "back", "batch", "check", "check_radio", "click", "close_tab", "console",
+    "dblclick", "desktop_click", "desktop_cursor", "desktop_drag",
+    "desktop_focus", "desktop_hold", "desktop_key", "desktop_launch",
+    "desktop_move", "desktop_notify", "desktop_record", "desktop_screen",
+    "desktop_scroll", "desktop_shot", "desktop_type", "desktop_wait",
+    "desktop_window", "desktop_windows", "dialog", "drag", "elements",
+    "eval", "fill", "forward", "get_active_tab", "get_text", "group_list",
+    "group_move", "group_ungroup", "history_delete", "history_search",
+    "hover", "interactive", "key", "list_tabs", "move", "nav", "ping",
+    "reload", "reload_extension", "rightclick", "screenshot", "scroll",
+    "select", "select_radio", "session_list", "session_prune",
+    "session_start", "session_status", "session_stop", "set_doing",
+    "snapshot", "spotlight", "spotlight_clear", "spotlight_status", "status",
+    "switch_tab", "tab", "tab_close", "tab_new", "tab_switch", "tabs",
+    "text", "type", "upload", "wait", "wait_for",
+})
+
+_KNOWN_CODES = frozenset({
+    "bad_body", "bad_doing", "bad_host", "bad_name", "bad_params",
+    "bad_request", "bad_selector", "bad_token", "browser_context",
+    "click_covered", "deadline_exceeded", "desktop_aborted", "desktop_busy",
+    "desktop_error", "desktop_launch_disabled", "desktop_unavailable",
+    "desktop_unsupported", "eval_error", "extension_offline",
+    "extension_outdated", "forbidden", "group_unsupported", "internal_error",
+    "label_rejected", "lib_missing", "missing_token", "no_active_tab",
+    "no_file_input", "not_found", "not_select", "option_not_found",
+    "stale_ref", "stale_snapshot", "step_failed", "tab_busy", "tab_closed",
+    "tab_not_found", "tab_paused", "target_ambiguous", "target_not_found",
+    "timeout", "unknown_action", "unknown_session", "unsupported_frame",
+    "user_takeover", "window_not_found",
+})
+
+_DIAG_STAGES = frozenset({"dispatch", "lock_wait", "extension_reply", "desktop"})
+
+_diag = threading.local()
+
+
+def _diag_reset() -> None:
+    _diag.action = None
+    _diag.tab_id = None
+    _diag.step = None
+    _diag.stage = "dispatch"
+    _diag.lock_ms = None
+    _diag.reply_ms = None
+
+
+def _diag_begin(action, tab_id=None) -> None:
+    _diag_reset()
+    _diag.action = action
+    _diag.tab_id = tab_id if type(tab_id) is int else None
+
+
+def _log_command_failure(status, code, elapsed_ms, *, action=None, tab_id=None,
+                         step=None, stage=None) -> None:
+    a = action if action is not None else getattr(_diag, "action", None)
+    a = a if a in _KNOWN_ACTIONS else "other"
+    c = code if code in _KNOWN_CODES else "other"
+    t = tab_id if tab_id is not None else getattr(_diag, "tab_id", None)
+    t = t if type(t) is int else "-"
+    s = step if step is not None else getattr(_diag, "step", None)
+    s = s if type(s) is int else "-"
+    st = stage if stage is not None else getattr(_diag, "stage", "dispatch")
+    if st not in _DIAG_STAGES:
+        st = "dispatch"
+    try:
+        ms = max(0, int(elapsed_ms))
+    except (TypeError, ValueError):
+        ms = 0
+    logger.info("command_failed action=%s code=%s tab=%s step=%s status=%s "
+                "elapsed_ms=%d stage=%s", a, c, t, s, status, ms, st)
+
+
 def _chromium_major(ua: str | None) -> int | None:
     if not ua:
         return None
@@ -717,6 +800,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
         return bytes(buf)
 
     def do_GET(self):
+        _diag_reset()
         if not self._check_host():
             self._respond(421, {"success": False, "code": "bad_host", "error": "Invalid host"})
             return
@@ -1042,6 +1126,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                     ev.set()
 
     def do_POST(self):
+        _diag_reset()
         if not self._check_host():
             self._respond(421, {"success": False, "code": "bad_host", "error": "Invalid host"})
             return
@@ -1076,6 +1161,8 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 self._respond(400, {"success": False, "code": "bad_body", "error": "params must be an object"})
                 return
             timeout = config.call_timeout(req.get("timeout", 20))
+            _diag_begin(action, params.get("tabId"))
+            t_req = time.perf_counter()
             req_agent = _clean_agent_label(req.get("agent"))
             req_doing = _clean_doing_label(req.get("doing"))
             session_token = req.get("sessionToken")
@@ -1164,6 +1251,8 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 with state.lock:
                     session = state.sessions.get(session_token)
                 if session is None:
+                    _log_command_failure(200, "unknown_session",
+                                         (time.perf_counter() - t_req) * 1000)
                     self._respond(200, {"success": False, "code": "unknown_session",
                                         "error": "Unknown or expired sessionToken. Mint one with session_start."})
                     return
@@ -1197,6 +1286,9 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                     if not (isinstance(res, dict) and res.get("success")):
                         # The label did not land: the session keeps its old
                         # one, so daemon, worker and client stay in step.
+                        _log_command_failure(
+                            _sc, res.get("code") if isinstance(res, dict) else None,
+                            (time.perf_counter() - t_req) * 1000)
                         self._respond(200, res)
                         return
                     res = {**res, "doing": cleaned_doing}
@@ -1216,6 +1308,8 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 with state.lock:
                     closed = session["tabClosed"]
                 if closed:
+                    _log_command_failure(200, "tab_closed",
+                                         (time.perf_counter() - t_req) * 1000)
                     self._respond(200, {"success": False, "code": "tab_closed",
                                         "error": "Session tab is closed. Use switch or new to re-pin."})
                     return
@@ -1225,6 +1319,8 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 with state.lock:
                     pin_closed = state.cli_pin_closed
                 if pin_closed:
+                    _log_command_failure(200, "tab_closed",
+                                         (time.perf_counter() - t_req) * 1000)
                     self._respond(200, {"success": False, "code": "tab_closed",
                                         "error": "Pinned tab is closed. Use switch or new to re-pin."})
                     return
@@ -1262,11 +1358,18 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                                                      session_token=session_token,
                                                      tab_ids=_param_tab_ids(params) if action in ("group_move", "group_ungroup") else None)
             if blocked is not None:
+                _log_command_failure(200, blocked.get("code"),
+                                     (time.perf_counter() - t_req) * 1000,
+                                     stage="dispatch")
                 self._respond(200, blocked)
                 return
             res, status_code = self._dispatch_guarded(state, action, params, time.time() + timeout,
                                                       tab_scoped, forward_tab, session_token=session_token, agent=agent_label, doing=doing_label)
             self._after_result(state, session_token, session, action, params, forward_tab, res)
+            if not (isinstance(res, dict) and res.get("success")):
+                _log_command_failure(status_code,
+                                     res.get("code") if isinstance(res, dict) else None,
+                                     (time.perf_counter() - t_req) * 1000)
             self._respond(status_code, res)
             return
 
@@ -1316,9 +1419,16 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 with state.lock:
                     tab_lock = state.tab_lock_locked(forward_tab)
                 # Waiting for the lock counts against the deadline, so a queued call can't run after its caller gave up.
-                if not tab_lock.acquire(timeout=max(0.0, min(state.lock_timeout_sec, deadline - time.time()))):
+                # The stage is set before each wait, so a failure line names
+                # the wait that expired, not a guess from the result code.
+                _diag.stage = "lock_wait"
+                t_lock = time.perf_counter()
+                acquired = tab_lock.acquire(timeout=max(0.0, min(state.lock_timeout_sec, deadline - time.time())))
+                _diag.lock_ms = (time.perf_counter() - t_lock) * 1000
+                if not acquired:
                     return ({"success": False, "code": "tab_busy", "tabId": forward_tab,
                              "error": f"Tab {forward_tab} is busy; another call holds its lock"}, 200)
+                _diag.stage = "dispatch"
             try:
                 # Execution-time recheck: the pause may have landed while this call
                 # waited on the tab lock, and an admission-time pass proves nothing
@@ -1341,13 +1451,19 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
     @staticmethod
     def _dispatch_desktop(state, action, params, deadline):
         wait = max(0.0, min(state.lock_timeout_sec, deadline - time.time()))
-        if not state.desktop_lock.acquire(timeout=wait):
+        _diag.stage = "lock_wait"
+        t_lock = time.perf_counter()
+        acquired = state.desktop_lock.acquire(timeout=wait)
+        _diag.lock_ms = (time.perf_counter() - t_lock) * 1000
+        if not acquired:
             return ({"success": False, "code": "desktop_busy",
                      "error": "another desktop action is running; retry shortly"}, 200)
+        _diag.stage = "desktop"
         try:
             with state.lock:
                 blocked = state.pause_blocked_locked(action)
             if blocked is not None:
+                _diag.stage = "dispatch"
                 return (blocked, 200)
             return (state.desktop.handle(action, params, remaining=deadline - time.time()), 200)
         finally:
@@ -1396,8 +1512,12 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
         if not live:
             return ({"success": False, "code": "extension_offline",
                      "error": "Edge extension is not connected. Open Edge and check the Agent Browser Bridge popup shows Connected."}, 504)
+        # From here the call is waiting on the extension's reply; that wait
+        # is measured apart from the tab-lock wait in _dispatch_guarded.
+        _diag.stage = "extension_reply"
         rem = max(0.01, deadline - time.time())
         finished = event.wait(timeout=rem)
+        _diag.reply_ms = (time.perf_counter() - (t_sent or t_start)) * 1000
         with state.lock:
             state.pending.pop(cmd_id, None)
             if finished:
@@ -1476,6 +1596,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
     def _exec_batch(self, state, session_token, session, params, timeout, agent=None, doing=None):
         steps = params.get("steps") or []
         if not isinstance(steps, list):
+            _log_command_failure(400, "bad_body", 0, action="batch", stage="dispatch")
             self._respond(400, {"success": False, "code": "bad_body", "error": "steps must be a list"})
             return
         _strip_session_token(params)
@@ -1486,6 +1607,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
             if not isinstance(step, dict):
                 err = f"step {i + 1} needs an action string"
                 results.append({"success": False, "code": "bad_params", "error": err})
+                _log_command_failure(200, "bad_params", 0, action="batch", step=i, stage="dispatch")
                 self._respond(200, {"success": False, "code": "bad_params", "error": err,
                                     "stoppedAt": None, "results": results})
                 return
@@ -1493,6 +1615,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
             if not isinstance(s_action, str) or not s_action:
                 err = f"step {i + 1} needs an action string"
                 results.append({"success": False, "code": "bad_params", "error": err})
+                _log_command_failure(200, "bad_params", 0, action="batch", step=i, stage="dispatch")
                 self._respond(200, {"success": False, "code": "bad_params", "error": err,
                                     "stoppedAt": s_action, "results": results})
                 return
@@ -1507,6 +1630,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 err = (f"Step {i + 1} ({s_action}) doesn't fit in what is left of the batch's {timeout:g} s, "
                        "so it and the steps after it did not run")
                 results.append({"success": False, "code": "timeout", "error": err})
+                _log_command_failure(200, "timeout", 0, action=s_action, step=i, stage="dispatch")
                 self._respond(200, {"success": False, "code": "timeout", "error": err,
                                     "stoppedAt": s_action, "results": results})
                 return
@@ -1518,6 +1642,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 # The extension runs a nested batch's steps without its per-tab checks.
                 err = "a batch step can't be another batch"
                 results.append({"success": False, "code": "bad_params", "error": err})
+                _log_command_failure(200, "bad_params", 0, action=s_action, step=i, stage="dispatch")
                 self._respond(200, {"success": False, "code": "bad_params", "error": err,
                                     "stoppedAt": "batch", "results": results})
                 return
@@ -1533,6 +1658,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
             if s_tab_scoped and s_params.get("tabId") is not None and type(s_params["tabId"]) is not int:
                 err = "tabId must be an integer"
                 results.append({"success": False, "code": "bad_params", "error": err})
+                _log_command_failure(200, "bad_params", 0, action=s_action, step=i, stage="dispatch")
                 self._respond(200, {"success": False, "code": "bad_params", "error": err,
                                     "stoppedAt": s_action, "results": results})
                 return
@@ -1546,6 +1672,7 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 if raw_step is not None and not isinstance(raw_step, str):
                     err = "set_doing needs doing as a string (an empty string clears it)"
                     results.append({"success": False, "code": "bad_params", "error": err})
+                    _log_command_failure(200, "bad_params", 0, action=s_action, step=i, stage="dispatch")
                     self._respond(200, {"success": False, "code": "bad_params", "error": err,
                                         "stoppedAt": s_action, "results": results})
                     return
@@ -1553,20 +1680,31 @@ class BridgeRequestHandler(http.server.BaseHTTPRequestHandler):
                 if raw_step and cleaned_step is None:
                     err = "Invalid doing label: use 1-60 printable characters."
                     results.append({"success": False, "code": "bad_doing", "error": err})
+                    _log_command_failure(200, "bad_doing", 0, action=s_action, step=i, stage="dispatch")
                     self._respond(200, {"success": False, "code": "bad_doing", "error": err,
                                         "stoppedAt": s_action, "results": results})
                     return
                 if cleaned_step and _doing_label_rejected(cleaned_step):
                     err = "A doing label is plain text; links are not allowed."
                     results.append({"success": False, "code": "label_rejected", "error": err})
+                    _log_command_failure(200, "label_rejected", 0, action=s_action, step=i, stage="dispatch")
                     self._respond(200, {"success": False, "code": "label_rejected", "error": err,
                                         "stoppedAt": s_action, "results": results})
                     return
                 step_doing = cleaned_step
             forward_tab = self._resolve_forward_tab(state, session, s_params, s_tab_scoped, s_action)
-            res, _ = self._dispatch_guarded(state, s_action, s_params, deadline, s_tab_scoped, forward_tab,
+            _diag.action = s_action
+            _diag.step = i
+            _diag.tab_id = forward_tab if type(forward_tab) is int else None
+            _diag.stage = "dispatch"
+            t_step = time.perf_counter()
+            res, step_status = self._dispatch_guarded(state, s_action, s_params, deadline, s_tab_scoped, forward_tab,
                                             session_token=session_token, agent=agent, doing=step_doing)
             self._after_result(state, session_token, session, s_action, s_params, forward_tab, res)
+            if not (isinstance(res, dict) and res.get("success")):
+                _log_command_failure(step_status,
+                                     res.get("code") if isinstance(res, dict) else None,
+                                     (time.perf_counter() - t_step) * 1000)
             if is_doing_step:
                 if res and res.get("success"):
                     # Later steps in this batch carry the new label too.

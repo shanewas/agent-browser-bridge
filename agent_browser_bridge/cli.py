@@ -379,11 +379,12 @@ def _handle_doctor(port: int, opt_json: bool) -> int:
         add("elevation", True, "not applicable", "")
     elif _is_elevated():
         add("elevation", False,
-            "running elevated: Edge de-elevates itself, so pairing fails until the daemon "
-            "runs unelevated; desktop actions still reach unelevated apps",
+            "this shell is elevated: this check reports the shell, not the daemon — "
+            "pairing needs the daemon itself running unelevated (Edge de-elevates, so "
+            "an elevated daemon cannot pair); desktop actions still reach unelevated apps",
             "use a normal non-admin PowerShell")
     else:
-        add("elevation", True, "running unelevated", "")
+        add("elevation", True, "this shell is running unelevated", "")
 
     from .setup import registration_status
     try:

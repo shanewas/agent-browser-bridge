@@ -297,6 +297,7 @@ TOOLS: list[dict[str, Any]] = [
                 "y": {"type": "number", "description": "Vertical scroll delta in pixels; positive scrolls down. Default 300 when neither x nor y is given."},
                 "ref": {"type": "string", "description": "Reference ID from a snapshot (e.g. 'e1') of the element to scroll to or at."},
                 "target": {"type": "string", "description": "Target text, CSS selector, or ref of the element to scroll to or at."},
+                "selector": {"type": "string", "description": "CSS selector of the element to scroll to or at. Used only when neither ref nor target is given."},
                 **HUMANIZE_PROPERTY,
                 **COMMON_TOOL_PROPERTIES,
             },
@@ -858,6 +859,7 @@ def handle(msg: dict, edge: Edge) -> dict | None:
                 y=args.get("y"),
                 ref=args.get("ref"),
                 target=args.get("target"),
+                selector=args.get("selector"),
                 tab_id=args.get("tabId"),
                 humanize=args.get("humanize"),
             )
