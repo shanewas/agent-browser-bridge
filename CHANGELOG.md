@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 4.8.1
+
+Corrections and diagnostics: two scroll defects fixed, failed commands leave a trace, and a scroll can no longer land after its deadline.
+
+- Fixed: a `selector` passed to the MCP `edge_scroll` tool was silently dropped, so the scroll fell back to a default wheel on whatever surface happened to be current. The tool now declares and forwards it (the client's `scroll()` accepts it too), with the worker's existing precedence: ref, then target, then selector.
+- Fixed: Human Input Mode scroll planning rounded each tick on its own, so a small scroll could vanish entirely or end with a tick that moved backwards. Ticks are now differences of cumulative rounded shares: they still sum exactly to the requested distance, and no tick moves against the requested direction.
+- The daemon now logs one bounded line per failed command (and per failed batch step) to `bridge.log`: the action, the error code, the tab, the batch step, the HTTP status, how long it took, and which stage it failed in — waiting for the tab lock, waiting for the extension's reply, dispatch, or the desktop layer. Action and code are mapped through fixed lists, so arguments, error text, URLs and page content never reach the log. A timeout line now says which wait expired.
+- Fixed: a scroll whose deadline passed while its target was being resolved (or while its human-mode ticks were still playing) could still dispatch a wheel after the caller had been told it timed out. Scroll dispatch now checks the deadline before the wheel and between ticks, and answers `deadline_exceeded` instead of moving the page.
+- `agent-bridge doctor`'s elevation check now says what it measures: this shell. Pairing depends on the daemon's own elevation, and the check no longer implies it measured that.
+
 ## 4.8.0
 
 Human Input Mode: the agent's input can move at a human pace and shape, per tab, and the popup tells you how to start a stopped daemon.
