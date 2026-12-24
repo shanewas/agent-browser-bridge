@@ -387,7 +387,10 @@ def test_doctor_elevation_red_when_elevated(monkeypatch, tmp_path, capsys):
     rc, by_name = _doctor_json_in_process(monkeypatch, tmp_path, capsys)
     assert rc == 1
     assert by_name["elevation"]["ok"] is False
-    assert "pairing fails" in by_name["elevation"]["detail"]
+    # The check measures the shell running doctor, and must say so: pairing
+    # is about the daemon's elevation, not this process's.
+    assert "this shell is elevated" in by_name["elevation"]["detail"]
+    assert "daemon itself" in by_name["elevation"]["detail"]
     assert "desktop actions still reach" in by_name["elevation"]["detail"]
     assert "unelevated" in by_name["elevation"]["detail"]
     assert by_name["elevation"]["fix"] == "use a normal non-admin PowerShell"
@@ -400,7 +403,7 @@ def test_doctor_elevation_green_when_unelevated(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "_is_elevated", lambda: False)
     rc, by_name = _doctor_json_in_process(monkeypatch, tmp_path, capsys)
     assert by_name["elevation"] == {"name": "elevation", "ok": True,
-                                    "detail": "running unelevated", "fix": ""}
+                                    "detail": "this shell is running unelevated", "fix": ""}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="off-windows behavior only")
