@@ -9,7 +9,7 @@
 [![shanewas/agent-browser-bridge MCP server](https://glama.ai/mcp/servers/shanewas/agent-browser-bridge/badges/score.svg)](https://glama.ai/mcp/servers/shanewas/agent-browser-bridge)
 [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/agent-browser-bridge?color=3776AB&logo=python&logoColor=white)](https://pypi.org/project/agent-browser-bridge/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/shanewas/agent-browser-bridge/blob/main/LICENSE)
-[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/shanewas)
+[![Plus](https://img.shields.io/badge/Plus-early--access%20builds-FF7A00)](https://bridge.shanewas.com)
 
 Agent Browser Bridge lets an AI assistant use the browser you already have open. It works in your real tabs, with your logins already in place, instead of opening a fresh browser that starts signed out of everything.
 
@@ -114,11 +114,9 @@ python scripts/build_extension.py  # syncs the manifest version, zips to dist/
 
 Measured on one machine against live Edge tabs: 9 ms median call latency, 100 of 100 clicks landed as trusted input, and a 50-step batch ran 7.9 times faster than the same steps one by one. The full table is in `tests/e2e/test_benchmark.py`.
 
-## Support
+## Plus
 
-Built by Shanewas Ahmed. If it saves you time, sponsorship funds keeping the browser handlers current with Chromium releases:
-
-- [GitHub Sponsors](https://github.com/sponsors/shanewas)
+agent-browser-bridge Plus is the early-access edition: versioned builds of the Python package and the browser extension, delivered before each public release, with priority response on GitHub issues and an optional listing in [SUPPORTERS.md](SUPPORTERS.md). One-time purchase, $3/$5/$10: https://bridge.shanewas.com
 
 ## Need this for your own API?
 
