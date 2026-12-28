@@ -120,6 +120,16 @@ Built by Shanewas Ahmed. If it saves you time, sponsorship funds keeping the bro
 
 - [GitHub Sponsors](https://github.com/sponsors/shanewas)
 
+## Need this for your own API?
+
+agent-browser-bridge is free and stays free. If you want the same idea pointed at your own system, I build read-only MCP servers as fixed-price packages: Claude or Cursor gets typed tools to look things up in your API, and nothing in the package can create, change, or delete your data.
+
+Starter is $100 for one API and up to five tools. Your keys stay in your own config, and I don't keep copies of your keys or your data.
+
+Details and ordering: https://www.upwork.com/services/product/development-it-i-will-build-a-custom-mcp-server-for-your-ai-tools-and-data-2131639464576461890
+
+Not sure it fits? Open an issue here with your API docs link and five questions your team asks often, and I'll tell you plainly.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
